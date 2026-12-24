@@ -7,6 +7,7 @@
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <Adafruit_ILI9341.h>
+#include <math.h>
 
 extern Adafruit_ILI9341 tft;
 
@@ -116,7 +117,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
   <div style="overflow-x:auto;">
     <table>
-      <thead><tr><th>ID</th><th>Site</th><th>Vol(L)</th><th>Peak</th><th>Sec</th><th>Del</th></tr></thead>
+      <thead><tr><th>ID</th><th>Site</th><th>Started</th><th>Vol(L)</th><th>Min(Bar)</th><th>Max(Bar)</th><th>Avg(Bar)</th><th>Sec</th><th>Del</th></tr></thead>
       <tbody id="logsBody"></tbody>
     </table>
   </div>
@@ -219,9 +220,11 @@ async function refreshLogs() {
     const tbody = document.getElementById('logsBody');
     tbody.innerHTML = '';
     d.logs.forEach((l) => {
+      const minPressure = Number.isFinite(l.presMin) ? l.presMin.toFixed(2) : 'N/A';
+      const averagePressure = Number.isFinite(l.presAvg) ? l.presAvg.toFixed(2) : 'N/A';
       tbody.innerHTML += `<tr>
-        <td>#${l.id}</td><td>${l.site}</td><td>${l.vol.toFixed(2)}</td>
-        <td>${l.pres.toFixed(2)}</td><td>${l.sec}</td>
+        <td>#${l.id}</td><td>${l.site}</td><td>${l.timestamp || 'N/A'}</td><td>${l.vol.toFixed(2)}</td>
+        <td>${minPressure}</td><td>${l.pres.toFixed(2)}</td><td>${averagePressure}</td><td>${l.sec}</td>
         <td><button class="red" style="padding:3px 6px;margin:0;" onclick="delLog(${l.idx})">X</button></td>
       </tr>`;
     });
@@ -415,8 +418,15 @@ static void handleApiLogs()
             json += "\x22idx\x22:" + String(i) + ",";
             json += "\x22id\x22:" + String(log.logId) + ",";
             json += "\x22site\x22:\x22" + String(log.siteAddress) + "\x22,";
+            json += "\x22timestamp\x22:\x22" + String(log.timestamp) + "\x22,";
             json += "\x22vol\x22:" + String(log.totalVolumeLiters, 2) + ",";
             json += "\x22pres\x22:" + String(log.peakPressureBar, 2) + ",";
+            json += "\x22presMin\x22:";
+            json += isfinite(log.minPressureBar) ? String(log.minPressureBar, 2) : "null";
+            json += ",";
+            json += "\x22presAvg\x22:";
+            json += isfinite(log.averagePressureBar) ? String(log.averagePressureBar, 2) : "null";
+            json += ",";
             json += "\x22sec\x22:" + String(log.durationSec);
             json += "}";
         }
@@ -427,7 +437,7 @@ static void handleApiLogs()
 static void handleApiLogsCSV()
 {
     uint16_t count = getStoredLogCount();
-    String csv = "ID,SITE_ADDRESS,MODE,DURATION,VOLUME,PEAK_PRESSURE,STATUS\n";
+    String csv = "ID,SITE_ADDRESS,MODE,DURATION,VOLUME,PEAK_PRESSURE,STATUS,MIN_PRESSURE_BAR,AVERAGE_PRESSURE_BAR,TEST_TIMESTAMP\n";
     TestLog log;
     for (uint16_t i = 0; i < count; i++)
     {

@@ -7,6 +7,7 @@
 #include <WiFi.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ILI9341.h>
+#include <math.h>
 
 #include "fonts/RobotoCondensed.h"
 
@@ -100,7 +101,9 @@ static String activeSiteAddress = "";
 static uint8_t activeTestMode = 0;
 static uint32_t targetDurationSec = 900;
 static unsigned long testStartTime = 0;
-static float testPeakPressure = 0.0f;
+static PressureStats testPressureStats = {NAN, 0.0f, NAN};
+static uint32_t testPressureSampleCount = 0;
+static char testTimestamp[20] = {0};
 
 enum TestMethod
 {
@@ -121,6 +124,40 @@ static const int TOTAL_VOLUME_PRESETS = 5;
 static int logViewIndex = 0;
 static int sdSiteIndex = 0;
 static bool viewingSDLogs = false;
+
+static void resetTestMeasurements()
+{
+    testPressureStats.minPressureBar = NAN;
+    testPressureStats.maxPressureBar = 0.0f;
+    testPressureStats.averagePressureBar = NAN;
+    testPressureSampleCount = 0;
+    getCurrentTimestamp(testTimestamp, sizeof(testTimestamp));
+}
+
+static void recordTestPressure(float pressureBar)
+{
+    if (!isfinite(pressureBar))
+        return;
+
+    if (testPressureSampleCount == 0)
+    {
+        testPressureStats.minPressureBar = pressureBar;
+        testPressureStats.maxPressureBar = pressureBar;
+        testPressureStats.averagePressureBar = pressureBar;
+        testPressureSampleCount = 1;
+        return;
+    }
+
+    if (pressureBar < testPressureStats.minPressureBar)
+        testPressureStats.minPressureBar = pressureBar;
+    if (pressureBar > testPressureStats.maxPressureBar)
+        testPressureStats.maxPressureBar = pressureBar;
+
+    testPressureSampleCount++;
+    testPressureStats.averagePressureBar +=
+        (pressureBar - testPressureStats.averagePressureBar) /
+        testPressureSampleCount;
+}
 
 // Wi-Fi Scanner & Reusable Virtual Keyboard State
 static int scannedNetCount = 0;
@@ -162,8 +199,10 @@ static void finishAndSaveTest(uint32_t elapsedSec)
     float totalVol = getTotalVolumeLiters();
     String siteToSave = (activeSiteAddress.length() > 0) ? activeSiteAddress : "UNASSIGNED";
 
-    SaveLogResult res = saveNewTestLog(siteToSave, elapsedSec, totalVol, testPeakPressure, activeTestMode);
-    if (res == SAVE_OK)
+    SaveLogResult res = saveNewTestLog(siteToSave, elapsedSec, totalVol, testPressureStats, testTimestamp, activeTestMode);
+    if (res == SAVE_SD_BACKUP_ERROR)
+        showToast("FRAM Saved; SD Backup Failed");
+    else if (res == SAVE_OK)
         showToast(isSDCardReady() ? "Saved to FRAM + SD!" : "Test Saved to FRAM!");
     else if (res == SAVE_OVERWROTE_SYNCED)
         showToast("Saved (Old Synced Replaced)");
@@ -457,7 +496,7 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
         targetDurationSec = 0;
 
         resetFlowCounters();
-        testPeakPressure = 0.0f;
+        resetTestMeasurements();
         testStartTime = millis();
 
         setSolenoidState(activeTestMode != 1);
@@ -487,7 +526,7 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
             targetDurationSec = (uint32_t)chosenMins * 60UL;
             targetVolumeLiters = 0.0f;
             resetFlowCounters();
-            testPeakPressure = 0.0f;
+            resetTestMeasurements();
             testStartTime = millis();
             setSolenoidState(activeTestMode != 1);
             beepBuzzer(100);
@@ -1132,8 +1171,7 @@ case SCR_SELECT_VOLUME:
     case SCR_TEST_RUNNING:
     {
         float livePres = readLivePressureBar();
-        if (livePres > testPeakPressure)
-            testPeakPressure = livePres;
+        recordTestPressure(livePres);
         uint32_t elapsedSec = (millis() - testStartTime) / 1000UL;
         if (targetDurationSec > 0 && elapsedSec >= targetDurationSec)
         {
@@ -1171,6 +1209,25 @@ case SCR_SELECT_VOLUME:
         tft.setCursor(20, 72);
         tft.print(livePres, 2);
         tft.print("  ");
+        tft.setTextSize(1);
+        tft.setTextColor(COL_MUTED, COL_CARD);
+        tft.setCursor(18, 99);
+        tft.print("Min:");
+        if (isfinite(testPressureStats.minPressureBar))
+            tft.print(testPressureStats.minPressureBar, 2);
+        else
+            tft.print("N/A");
+        tft.setCursor(82, 99);
+        tft.print("Max:");
+        tft.print(testPressureStats.maxPressureBar, 2);
+        tft.setCursor(18, 109);
+        tft.print("Avg:");
+        if (isfinite(testPressureStats.averagePressureBar))
+            tft.print(testPressureStats.averagePressureBar, 2);
+        else
+            tft.print("N/A");
+
+        tft.setTextSize(3);
         tft.setTextColor(COL_GREEN, COL_CARD);
         tft.setCursor(175, 72);
         tft.print(getTotalVolumeLiters(), 3);
@@ -1391,18 +1448,40 @@ case SCR_VIEW_LOGS:
             tft.print(log.siteAddress);
 
             tft.setTextColor(COL_TEXT, COL_CARD);
+            tft.setTextSize(1);
+            tft.setCursor(20, 78);
+            tft.print("Started: ");
+            tft.print(log.timestamp[0] ? log.timestamp : "N/A");
 
+            tft.setTextSize(2);
             tft.setCursor(20, 92);
             tft.print("Volume : ");
             tft.print(log.totalVolumeLiters, 2);
             tft.print(" L");
 
-            tft.setCursor(20, 124);
-            tft.print("Peak P : ");
+            tft.setTextSize(1);
+            tft.setCursor(20, 118);
+            tft.print("Pressure Min : ");
+            if (isfinite(log.minPressureBar))
+                tft.print(log.minPressureBar, 2);
+            else
+                tft.print("N/A");
+            tft.print(" Bar");
+
+            tft.setCursor(20, 134);
+            tft.print("Pressure Max : ");
             tft.print(log.peakPressureBar, 2);
             tft.print(" Bar");
 
-            tft.setCursor(20, 156);
+            tft.setCursor(20, 150);
+            tft.print("Pressure Avg : ");
+            if (isfinite(log.averagePressureBar))
+                tft.print(log.averagePressureBar, 2);
+            else
+                tft.print("N/A");
+            tft.print(" Bar");
+
+            tft.setCursor(20, 170);
             tft.print("Time   : ");
             tft.print(log.durationSec);
             tft.print(" sec");
@@ -1721,7 +1800,7 @@ bool remoteStartTest(uint8_t mode, uint16_t durationMinutes)
     activeTestMode = (mode > 2) ? 0 : mode;
     targetDurationSec = (uint32_t)durationMinutes * 60UL;
     resetFlowCounters();
-    testPeakPressure = 0.0f;
+    resetTestMeasurements();
     testStartTime = millis();
     setSolenoidState(activeTestMode != 1);
     beepBuzzer(100);

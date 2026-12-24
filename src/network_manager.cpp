@@ -214,7 +214,7 @@ uint16_t syncPendingLogs() {
     uint16_t syncedCount = 0;
     TestLog currentLog;
 
-    String header = "ID,MODE,DURATION,VOLUME,PEAK_PRESSURE,STATUS";
+    String header = "ID,SITE_ADDRESS,MODE,DURATION,VOLUME,PEAK_PRESSURE,STATUS,MIN_PRESSURE_BAR,AVERAGE_PRESSURE_BAR,TEST_TIMESTAMP";
     if (currentMode == MODE_BLUETOOTH) {
         SerialBT.println(header);
     } else {
