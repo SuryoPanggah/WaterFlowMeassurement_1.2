@@ -116,7 +116,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
   <div style="overflow-x:auto;">
     <table>
-      <thead><tr><th>ID</th><th>Site</th><th>Vol(L)</th><th>Min</th><th>Median</th><th>Peak</th><th>Sec</th><th>Del</th></tr></thead>
+      <thead><tr><th>ID</th><th>Site</th><th>Vol(L)</th><th>Min</th><th>Average</th><th>Peak</th><th>Sec</th><th>Del</th></tr></thead>
       <tbody id="logsBody"></tbody>
     </table>
   </div>
@@ -221,7 +221,7 @@ async function refreshLogs() {
     d.logs.forEach((l) => {
       tbody.innerHTML += `<tr>
         <td>#${l.id}</td><td>${l.site}</td><td>${l.vol.toFixed(2)}</td>
-        <td>${l.minPres.toFixed(2)}</td><td>${l.medianPres.toFixed(2)}</td>
+        <td>${l.minPres.toFixed(2)}</td><td>${l.averagePres.toFixed(2)}</td>
         <td>${l.pres.toFixed(2)}</td><td>${l.sec}</td>
         <td><button class="red" style="padding:3px 6px;margin:0;" onclick="delLog(${l.idx})">X</button></td>
       </tr>`;
@@ -418,7 +418,7 @@ static void handleApiLogs()
             json += "\x22site\x22:\x22" + String(log.siteAddress) + "\x22,";
             json += "\x22vol\x22:" + String(log.totalVolumeLiters, 2) + ",";
             json += "\x22minPres\x22:" + String(log.minimumPressureBar, 2) + ",";
-            json += "\x22medianPres\x22:" + String(log.medianPressureBar, 2) + ",";
+            json += "\"averagePres\":" + String(log.averagePressureBar, 2) + ",";
             json += "\x22pres\x22:" + String(log.peakPressureBar, 2) + ",";
             json += "\x22sec\x22:" + String(log.durationSec);
             json += "}";
@@ -430,7 +430,7 @@ static void handleApiLogs()
 static void handleApiLogsCSV()
 {
     uint16_t count = getStoredLogCount();
-    String csv = "ID,SITE_ADDRESS,MODE,DURATION,VOLUME,MIN_PRESSURE,MEDIAN_PRESSURE,PEAK_PRESSURE,STATUS\n";
+    String csv = "ID,SITE_ADDRESS,MODE,DURATION,VOLUME,MIN_PRESSURE,AVERAGE_PRESSURE,PEAK_PRESSURE,STATUS\n";
     TestLog log;
     for (uint16_t i = 0; i < count; i++)
     {

@@ -31,7 +31,7 @@ struct TestLog {
     float totalVolumeLiters;    // Measured water volume in Liters
     float peakPressureBar;      // Maximum water pressure recorded in Bar
     float minimumPressureBar;   // Minimum water pressure recorded in Bar
-    float medianPressureBar;    // Median water pressure recorded in Bar
+    float averagePressureBar;   // Average water pressure recorded in Bar
     uint8_t testMode;           // 0 = Full Test, 1 = Pressure Only, 2 = Volume Only
     char syncStatus;            // 'P' = Pending sync, 'S' = Synced to phone
     char siteAddress[24];       // Site address / Customer ID (up to 23 chars + null terminator)
@@ -54,7 +54,7 @@ String getPreloadedSite(uint16_t index);
 // --- Test Log Management (FRAM + SD Backup) ---
 SaveLogResult saveNewTestLog(const String& siteAddress, uint32_t durationSec, float volumeLiters,
                              float peakPressureBar, float minimumPressureBar,
-                             float medianPressureBar, uint8_t testMode);
+                             float averagePressureBar, uint8_t testMode);
 bool readTestLogByIndex(uint16_t index, TestLog& outLog);
 bool deleteTestLogByIndex(uint16_t index);
 void markLogAsSynced(uint16_t index);

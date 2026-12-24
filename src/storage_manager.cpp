@@ -35,7 +35,7 @@ static uint16_t preloadedSiteCount = 0;
 #define ADDR_LOGS_START 0x0100
 
 #define FRAM_MAGIC_VALUE 0x57415452UL
-#define LOG_FORMAT_VERSION 2
+#define LOG_FORMAT_VERSION 3
 
 static void appendLogToSDBackup(const TestLog &log)
 {
@@ -54,7 +54,7 @@ static void appendLogToSDBackup(const TestLog &log)
 
     if (writeHeader)
     {
-        f.println("ID,SITE_ADDRESS,MODE,DURATION,VOLUME,MIN_PRESSURE,MEDIAN_PRESSURE,PEAK_PRESSURE,STATUS");
+        f.println("ID,SITE_ADDRESS,MODE,DURATION,VOLUME,MIN_PRESSURE,AVERAGE_PRESSURE,PEAK_PRESSURE,STATUS");
     }
     f.println(formatLogAsCSV(log));
     f.close();
@@ -313,7 +313,7 @@ bool deleteTestLogByIndex(uint16_t index)
 
 SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, float volumeLiters,
                              float peakPressureBar, float minimumPressureBar,
-                             float medianPressureBar, uint8_t testMode)
+                             float averagePressureBar, uint8_t testMode)
 {
     if (!framReady)
         return SAVE_ERROR;
@@ -356,7 +356,7 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
     newLog.totalVolumeLiters = volumeLiters;
     newLog.peakPressureBar = peakPressureBar;
     newLog.minimumPressureBar = minimumPressureBar;
-    newLog.medianPressureBar = medianPressureBar;
+    newLog.averagePressureBar = averagePressureBar;
     newLog.testMode = testMode;
     newLog.syncStatus = 'P';
     memset(newLog.siteAddress, 0, sizeof(newLog.siteAddress));
@@ -485,9 +485,9 @@ bool readSDLogByIndex(uint16_t index, TestLog &outLog)
                 minimum.replace("Bar", "");
                 outLog.minimumPressureBar = minimum.toFloat();
 
-                String median = line.substring(p6 + 1, p7);
-                median.replace("Bar", "");
-                outLog.medianPressureBar = median.toFloat();
+                String average = line.substring(p6 + 1, p7);
+                average.replace("Bar", "");
+                outLog.averagePressureBar = average.toFloat();
 
                 int p8 = line.indexOf(',', p7 + 1);
                 if (p8 >= 0)
@@ -501,7 +501,7 @@ bool readSDLogByIndex(uint16_t index, TestLog &outLog)
                 }
                 else
                 {
-                    outLog.peakPressureBar = outLog.medianPressureBar;
+                    outLog.peakPressureBar = outLog.averagePressureBar;
                 }
             }
             else
@@ -510,7 +510,7 @@ bool readSDLogByIndex(uint16_t index, TestLog &outLog)
                 pressure.replace("Bar", "");
                 outLog.peakPressureBar = pressure.toFloat();
                 outLog.minimumPressureBar = outLog.peakPressureBar;
-                outLog.medianPressureBar = outLog.peakPressureBar;
+                outLog.averagePressureBar = outLog.peakPressureBar;
 
                 String status = line.substring(p6 + 1);
                 outLog.syncStatus = status.length() > 0 ? status.charAt(0) : 'P';
@@ -591,7 +591,7 @@ String formatLogAsCSV(const TestLog &log)
     csv += String(log.durationSec) + "s,";
     csv += String(log.totalVolumeLiters, 3) + "L,";
     csv += String(log.minimumPressureBar, 3) + "Bar,";
-    csv += String(log.medianPressureBar, 3) + "Bar,";
+    csv += String(log.averagePressureBar, 3) + "Bar,";
     csv += String(log.peakPressureBar, 3) + "Bar,";
     csv += String(log.syncStatus);
     return csv;

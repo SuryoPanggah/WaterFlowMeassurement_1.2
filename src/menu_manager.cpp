@@ -102,7 +102,8 @@ static uint32_t targetDurationSec = 900;
 static unsigned long testStartTime = 0;
 static float testPeakPressure = 0.0f;
 static float testMinimumPressure = 0.0f;
-static float testMedianPressure = 0.0f;
+static float testAveragePressure = 0.0f;
+static float pressureSampleSum = 0.0f;
 
 #define MAX_PRESSURE_SAMPLES 4096
 static float pressureSamples[MAX_PRESSURE_SAMPLES];
@@ -113,7 +114,8 @@ static void resetPressureStatistics()
 {
     testPeakPressure = 0.0f;
     testMinimumPressure = 0.0f;
-    testMedianPressure = 0.0f;
+    testAveragePressure = 0.0f;
+    pressureSampleSum = 0.0f;
     pressureSampleCount = 0;
     lastPressureSampleTime = 0;
 }
@@ -123,12 +125,15 @@ static void addPressureSample(float pressure)
     if (pressureSampleCount < MAX_PRESSURE_SAMPLES)
     {
         pressureSamples[pressureSampleCount++] = pressure;
+        pressureSampleSum += pressure;
     }
     else
     {
+        pressureSampleSum -= pressureSamples[0];
         memmove(pressureSamples, pressureSamples + 1,
                 (MAX_PRESSURE_SAMPLES - 1) * sizeof(float));
         pressureSamples[MAX_PRESSURE_SAMPLES - 1] = pressure;
+        pressureSampleSum += pressure;
     }
 
     if (pressureSampleCount == 1)
@@ -139,31 +144,7 @@ static void addPressureSample(float pressure)
     if (pressure > testPeakPressure)
         testPeakPressure = pressure;
 
-    static float sortedPressureSamples[MAX_PRESSURE_SAMPLES];
-    memcpy(sortedPressureSamples, pressureSamples,
-           pressureSampleCount * sizeof(float));
-
-    for (uint16_t i = 1; i < pressureSampleCount; i++)
-    {
-        float value = sortedPressureSamples[i];
-        int16_t j = i - 1;
-        while (j >= 0 && sortedPressureSamples[j] > value)
-        {
-            sortedPressureSamples[j + 1] = sortedPressureSamples[j];
-            j--;
-        }
-        sortedPressureSamples[j + 1] = value;
-    }
-
-    if ((pressureSampleCount & 1) != 0)
-    {
-        testMedianPressure = sortedPressureSamples[pressureSampleCount / 2];
-    }
-    else
-    {
-        testMedianPressure = (sortedPressureSamples[(pressureSampleCount / 2) - 1] +
-                              sortedPressureSamples[pressureSampleCount / 2]) / 2.0f;
-    }
+    testAveragePressure = pressureSampleSum / (float)pressureSampleCount;
 }
 
 enum TestMethod
@@ -228,7 +209,7 @@ static void finishAndSaveTest(uint32_t elapsedSec)
 
     SaveLogResult res = saveNewTestLog(siteToSave, elapsedSec, totalVol,
                                        testPeakPressure, testMinimumPressure,
-                                       testMedianPressure, activeTestMode);
+                                       testAveragePressure, activeTestMode);
     if (res == SAVE_OK)
         showToast(isSDCardReady() ? "Saved to FRAM + SD!" : "Test Saved to FRAM!");
     else if (res == SAVE_OVERWROTE_SYNCED)
@@ -1246,8 +1227,8 @@ case SCR_SELECT_VOLUME:
         tft.setCursor(20, 104);
         tft.print("MIN ");
         tft.print(testMinimumPressure, 2);
-        tft.print("  MED ");
-        tft.print(testMedianPressure, 2);
+        tft.print("  AVG ");
+        tft.print(testAveragePressure, 2);
         tft.setCursor(20, 116);
         tft.print("MAX ");
         tft.print(testPeakPressure, 2);
@@ -1484,8 +1465,8 @@ case SCR_VIEW_LOGS:
             tft.print(" Bar");
 
             tft.setCursor(20, 156);
-            tft.print("Med P  : ");
-            tft.print(log.medianPressureBar, 2);
+            tft.print("Avg P  : ");
+            tft.print(log.averagePressureBar, 2);
             tft.print(" Bar");
 
             tft.setCursor(20, 188);
