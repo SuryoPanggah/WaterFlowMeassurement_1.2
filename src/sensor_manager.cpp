@@ -109,19 +109,6 @@ float readRawPressureBar()
     float avgADC = adcSum / 16.0f;
     float pinVoltage = (avgADC / 4095.0f) * 3.3f;
 
-    // DIAGNOSTIC SERIAL
-    Serial.print("[PRESSURE] ADC: ");
-    Serial.print(avgADC, 1);
-
-    Serial.print(" | Voltage: ");
-    Serial.print(pinVoltage, 3);
-
-    Serial.print(" V | Offset: ");
-    Serial.print(pressureZeroOffset, 3);
-
-    Serial.print(" | Max Bar: ");
-    Serial.println(currentMaxPressureBar, 1);
-
     // EXISTING PRESSURE CONVERSION
     float rawBar = ((pinVoltage - 0.33f) /
                     (3.00f - 0.33f)) * currentMaxPressureBar;

@@ -8,6 +8,7 @@
 static FRAM fram;
 static bool framReady = false;
 static bool sdReady = false;
+static uint8_t activeFramAddress = FRAM_I2C_ADDRESS;
 
 // In-memory cache of pre-loaded customer sites from /customers/sites.csv
 static String preloadedSites[MAX_PRELOADED_SITES];
@@ -62,6 +63,52 @@ static void scanI2CBus()
         Serial.println("[Storage] No I2C devices found.");
 }
 
+static bool writeFramBytes(uint16_t memAddr, const uint8_t *data, uint16_t size)
+{
+    while (size > 0)
+    {
+        uint8_t chunkSize = (size > 24) ? 24 : size;
+        Wire.beginTransmission(activeFramAddress);
+        Wire.write((uint8_t)(memAddr >> 8));
+        Wire.write((uint8_t)(memAddr & 0xFF));
+        for (uint8_t i = 0; i < chunkSize; i++)
+            Wire.write(data[i]);
+
+        if (Wire.endTransmission() != 0)
+            return false;
+
+        memAddr += chunkSize;
+        data += chunkSize;
+        size -= chunkSize;
+        delayMicroseconds(500);
+    }
+    return true;
+}
+
+static bool readFramBytes(uint16_t memAddr, uint8_t *data, uint16_t size)
+{
+    while (size > 0)
+    {
+        uint8_t chunkSize = (size > 24) ? 24 : size;
+        Wire.beginTransmission(activeFramAddress);
+        Wire.write((uint8_t)(memAddr >> 8));
+        Wire.write((uint8_t)(memAddr & 0xFF));
+        if (Wire.endTransmission() != 0)
+            return false;
+
+        if (Wire.requestFrom(activeFramAddress, chunkSize) != chunkSize)
+            return false;
+        for (uint8_t i = 0; i < chunkSize; i++)
+            data[i] = Wire.read();
+
+        memAddr += chunkSize;
+        data += chunkSize;
+        size -= chunkSize;
+        delayMicroseconds(500);
+    }
+    return true;
+}
+
 static void appendLogToSDBackup(const TestLog &log)
 {
     if (!sdReady)
@@ -105,6 +152,7 @@ bool initStorageManager()
             if (framInitResult == FRAM_OK)
             {
                 framAddress = address;
+                activeFramAddress = address;
                 break;
             }
         }
@@ -134,9 +182,12 @@ bool initStorageManager()
             Serial.println("[Storage] Blank FRAM detected. Formatting initial memory map...");
             fram.write32(ADDR_MAGIC_HEADER, FRAM_MAGIC_VALUE);
             saveCalibrationToFRAM(DEFAULT_FLOW_K_FACTOR, DEFAULT_PRESSURE_OFFSET, DEFAULT_MAX_PRESSURE_BAR);
-            fram.write16(ADDR_LOG_COUNT, 0);
-            fram.write32(ADDR_NEXT_LOG_ID, 1);
-            fram.write32(ADDR_LOG_FORMAT_VERSION, LOG_FORMAT_VERSION);
+            uint8_t countBytes[2] = {0, 0};
+            uint32_t nextId = 1;
+            uint32_t formatVersion = LOG_FORMAT_VERSION;
+            writeFramBytes(ADDR_LOG_COUNT, countBytes, sizeof(countBytes));
+            writeFramBytes(ADDR_NEXT_LOG_ID, (uint8_t *)&nextId, sizeof(nextId));
+            writeFramBytes(ADDR_LOG_FORMAT_VERSION, (uint8_t *)&formatVersion, sizeof(formatVersion));
         }
         else
         {
@@ -144,9 +195,12 @@ bool initStorageManager()
             if (fram.read32(ADDR_LOG_FORMAT_VERSION) != LOG_FORMAT_VERSION)
             {
                 Serial.println("[Storage] Old log format detected. Clearing incompatible logs.");
-                fram.write16(ADDR_LOG_COUNT, 0);
-                fram.write32(ADDR_NEXT_LOG_ID, 1);
-                fram.write32(ADDR_LOG_FORMAT_VERSION, LOG_FORMAT_VERSION);
+                uint8_t countBytes[2] = {0, 0};
+                uint32_t nextId = 1;
+                uint32_t formatVersion = LOG_FORMAT_VERSION;
+                writeFramBytes(ADDR_LOG_COUNT, countBytes, sizeof(countBytes));
+                writeFramBytes(ADDR_NEXT_LOG_ID, (uint8_t *)&nextId, sizeof(nextId));
+                writeFramBytes(ADDR_LOG_FORMAT_VERSION, (uint8_t *)&formatVersion, sizeof(formatVersion));
             }
         }
     }
@@ -443,16 +497,31 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
 
     for (uint8_t retry = 0; retry < 3; retry++)
     {
-        fram.write(writeAddr, (uint8_t *)&newLog, sizeof(TestLog));
-        fram.write16(ADDR_LOG_COUNT, count + 1);
-        fram.write32(ADDR_NEXT_LOG_ID, nextId + 1);
+        uint8_t countBytes[2];
+        countBytes[0] = (uint8_t)((count + 1) & 0xFF);
+        countBytes[1] = (uint8_t)(((count + 1) >> 8) & 0xFF);
+
+        uint8_t nextIdBytes[4];
+        uint32_t nextIdValue = nextId + 1;
+        memcpy(nextIdBytes, &nextIdValue, sizeof(nextIdBytes));
+
+        bool structWritten = writeFramBytes(writeAddr, (uint8_t *)&newLog, sizeof(TestLog));
+        bool countWritten = writeFramBytes(ADDR_LOG_COUNT, countBytes, sizeof(countBytes));
+        bool nextIdWritten = writeFramBytes(ADDR_NEXT_LOG_ID, nextIdBytes, sizeof(nextIdBytes));
         delay(5);
 
-        fram.read(writeAddr, (uint8_t *)&writtenLog, sizeof(TestLog));
-        writtenCount = fram.read16(ADDR_LOG_COUNT);
-        writtenNextId = fram.read32(ADDR_NEXT_LOG_ID);
+        bool structRead = readFramBytes(writeAddr, (uint8_t *)&writtenLog, sizeof(TestLog));
+        uint8_t countReadBytes[2] = {0, 0};
+        uint8_t nextIdReadBytes[4] = {0, 0, 0, 0};
+        bool countRead = readFramBytes(ADDR_LOG_COUNT, countReadBytes, sizeof(countReadBytes));
+        bool nextIdRead = readFramBytes(ADDR_NEXT_LOG_ID, nextIdReadBytes, sizeof(nextIdReadBytes));
 
-        if (writtenCount == count + 1 &&
+        writtenCount = (uint16_t)countReadBytes[0] | ((uint16_t)countReadBytes[1] << 8);
+        memcpy(&writtenNextId, nextIdReadBytes, sizeof(writtenNextId));
+
+        if (structWritten && countWritten && nextIdWritten &&
+            structRead && countRead && nextIdRead &&
+            writtenCount == count + 1 &&
             writtenNextId == nextId + 1 &&
             memcmp(&newLog, &writtenLog, sizeof(TestLog)) == 0)
         {
