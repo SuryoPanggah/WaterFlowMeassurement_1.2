@@ -63,9 +63,17 @@ static void appendLogToSDBackup(const TestLog &log)
 bool initStorageManager()
 {
     // 1. Mount MB85RC256V FRAM over I2C
-    if (fram.begin(FRAM_I2C_ADDRESS) != FRAM_OK)
+    int framInitResult = fram.begin(FRAM_I2C_ADDRESS);
+    if (framInitResult != FRAM_OK)
     {
-        Serial.println("[Storage] ERROR: MB85RC256V FRAM not found at 0x50!");
+        delay(50);
+        framInitResult = fram.begin(FRAM_I2C_ADDRESS);
+    }
+
+    if (framInitResult != FRAM_OK || !fram.isConnected())
+    {
+        Serial.print("[Storage] ERROR: MB85RC256V FRAM not found at 0x50! Code: ");
+        Serial.println(framInitResult);
         framReady = false;
     }
     else
@@ -366,9 +374,25 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
 
     uint16_t writeAddr = ADDR_LOGS_START + (count * sizeof(TestLog));
     fram.write(writeAddr, (uint8_t *)&newLog, sizeof(TestLog));
-
     fram.write16(ADDR_LOG_COUNT, count + 1);
     fram.write32(ADDR_NEXT_LOG_ID, nextId + 1);
+
+    TestLog writtenLog;
+    fram.read(writeAddr, (uint8_t *)&writtenLog, sizeof(TestLog));
+    uint16_t writtenCount = fram.read16(ADDR_LOG_COUNT);
+    uint32_t writtenNextId = fram.read32(ADDR_NEXT_LOG_ID);
+
+    if (writtenCount != count + 1 ||
+        writtenNextId != nextId + 1 ||
+        memcmp(&newLog, &writtenLog, sizeof(TestLog)) != 0)
+    {
+        Serial.println("[Storage] ERROR: FRAM write/read-back verification failed.");
+        Serial.print("[Storage] Count=");
+        Serial.print(writtenCount);
+        Serial.print(" NextID=");
+        Serial.println(writtenNextId);
+        return SAVE_ERROR;
+    }
 
     // Also append a permanent backup copy to the microSD card if present
     appendLogToSDBackup(newLog);

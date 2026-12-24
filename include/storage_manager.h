@@ -37,6 +37,7 @@ struct TestLog {
     char siteAddress[24];       // Site address / Customer ID (up to 23 chars + null terminator)
     uint8_t reserved[2];        // 2-byte padding
 };
+static_assert(sizeof(TestLog) == 52, "TestLog FRAM layout must remain 52 bytes");
 
 // Initialize FRAM chip, microSD card, and load saved calibration values
 bool initStorageManager();
