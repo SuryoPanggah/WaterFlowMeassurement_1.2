@@ -88,11 +88,12 @@ static void appendLogToSDBackup(const TestLog &log)
 bool initStorageManager()
 {
     // 1. Mount MB85RC256V FRAM over I2C
+    Wire.setClock(100000);
     int framInitResult = -12;
     uint8_t framAddress = 0;
 
-    const uint32_t clockRates[] = {I2C_CLOCK_SPEED, 100000UL};
-    for (uint8_t clockIndex = 0; clockIndex < 2; clockIndex++)
+    const uint32_t clockRates[] = {100000UL};
+    for (uint8_t clockIndex = 0; clockIndex < 1; clockIndex++)
     {
         Wire.setClock(clockRates[clockIndex]);
         for (uint8_t address = 0x50; address <= 0x57; address++)
@@ -144,6 +145,7 @@ bool initStorageManager()
             {
                 Serial.println("[Storage] Old log format detected. Clearing incompatible logs.");
                 fram.write16(ADDR_LOG_COUNT, 0);
+                fram.write32(ADDR_NEXT_LOG_ID, 1);
                 fram.write32(ADDR_LOG_FORMAT_VERSION, LOG_FORMAT_VERSION);
             }
         }
@@ -412,6 +414,12 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
     }
 
     uint32_t nextId = fram.read32(ADDR_NEXT_LOG_ID);
+    if (nextId == 0 || nextId == 0xFFFFFFFF)
+    {
+        nextId = 1;
+        fram.write32(ADDR_NEXT_LOG_ID, nextId);
+        Serial.println("[Storage] Repaired invalid Next Log ID.");
+    }
 
     TestLog newLog;
     newLog.logId = nextId;
