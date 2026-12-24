@@ -22,7 +22,8 @@ static uint16_t preloadedSiteCount = 0;
 // 0x000C - 0x000D : uint16_t - Total Stored Log Count (0 to 15)
 // 0x0010 - 0x0013 : uint32_t - Lifetime Sequential Log ID Counter
 // 0x0014 - 0x0017 : Float - Max Pressure Transmitter Rating (Bar)
-// 0x0100 onwards  : Array of TestLog structs (44 bytes * 15 = 660 bytes)
+// 0x0018 - 0x001B : uint32_t - Log format version
+// 0x0100 onwards  : Array of TestLog structs (52 bytes * 15 = 780 bytes)
 // =========================================================================
 #define ADDR_MAGIC_HEADER 0x0000
 #define ADDR_FLOW_K_FACTOR 0x0004
@@ -30,9 +31,11 @@ static uint16_t preloadedSiteCount = 0;
 #define ADDR_LOG_COUNT 0x000C
 #define ADDR_NEXT_LOG_ID 0x0010
 #define ADDR_MAX_PRESSURE_BAR 0x0014
+#define ADDR_LOG_FORMAT_VERSION 0x0018
 #define ADDR_LOGS_START 0x0100
 
 #define FRAM_MAGIC_VALUE 0x57415452UL
+#define LOG_FORMAT_VERSION 2
 
 static void appendLogToSDBackup(const TestLog &log)
 {
@@ -51,7 +54,7 @@ static void appendLogToSDBackup(const TestLog &log)
 
     if (writeHeader)
     {
-        f.println("ID,SITE_ADDRESS,MODE,DURATION,VOLUME,PEAK_PRESSURE,STATUS");
+        f.println("ID,SITE_ADDRESS,MODE,DURATION,VOLUME,MIN_PRESSURE,MEDIAN_PRESSURE,PEAK_PRESSURE,STATUS");
     }
     f.println(formatLogAsCSV(log));
     f.close();
@@ -76,10 +79,17 @@ bool initStorageManager()
             saveCalibrationToFRAM(DEFAULT_FLOW_K_FACTOR, DEFAULT_PRESSURE_OFFSET, DEFAULT_MAX_PRESSURE_BAR);
             fram.write16(ADDR_LOG_COUNT, 0);
             fram.write32(ADDR_NEXT_LOG_ID, 1);
+            fram.write32(ADDR_LOG_FORMAT_VERSION, LOG_FORMAT_VERSION);
         }
         else
         {
             Serial.println("[Storage] FRAM mounted successfully.");
+            if (fram.read32(ADDR_LOG_FORMAT_VERSION) != LOG_FORMAT_VERSION)
+            {
+                Serial.println("[Storage] Old log format detected. Clearing incompatible logs.");
+                fram.write16(ADDR_LOG_COUNT, 0);
+                fram.write32(ADDR_LOG_FORMAT_VERSION, LOG_FORMAT_VERSION);
+            }
         }
     }
 
@@ -301,7 +311,9 @@ bool deleteTestLogByIndex(uint16_t index)
     return true;
 }
 
-SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, float volumeLiters, float peakPressureBar, uint8_t testMode)
+SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, float volumeLiters,
+                             float peakPressureBar, float minimumPressureBar,
+                             float medianPressureBar, uint8_t testMode)
 {
     if (!framReady)
         return SAVE_ERROR;
@@ -343,6 +355,8 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
     newLog.durationSec = durationSec;
     newLog.totalVolumeLiters = volumeLiters;
     newLog.peakPressureBar = peakPressureBar;
+    newLog.minimumPressureBar = minimumPressureBar;
+    newLog.medianPressureBar = medianPressureBar;
     newLog.testMode = testMode;
     newLog.syncStatus = 'P';
     memset(newLog.siteAddress, 0, sizeof(newLog.siteAddress));
@@ -440,6 +454,7 @@ bool readSDLogByIndex(uint16_t index, TestLog &outLog)
             int p4 = line.indexOf(',', p3 + 1);
             int p5 = line.indexOf(',', p4 + 1);
             int p6 = line.indexOf(',', p5 + 1);
+            int p7 = line.indexOf(',', p6 + 1);
 
             if (p1 < 0 || p2 < 0 || p3 < 0 ||
                 p4 < 0 || p5 < 0 || p6 < 0)
@@ -464,13 +479,42 @@ bool readSDLogByIndex(uint16_t index, TestLog &outLog)
             volume.replace("L", "");
             outLog.totalVolumeLiters = volume.toFloat();
 
-            String pressure = line.substring(p5 + 1, p6);
-            pressure.replace("Bar", "");
-            outLog.peakPressureBar = pressure.toFloat();
+            if (p7 >= 0)
+            {
+                String minimum = line.substring(p5 + 1, p6);
+                minimum.replace("Bar", "");
+                outLog.minimumPressureBar = minimum.toFloat();
 
-            String status = line.substring(p6 + 1);
-            outLog.syncStatus = status.length() > 0 ?
-                                status.charAt(0) : 'P';
+                String median = line.substring(p6 + 1, p7);
+                median.replace("Bar", "");
+                outLog.medianPressureBar = median.toFloat();
+
+                int p8 = line.indexOf(',', p7 + 1);
+                if (p8 >= 0)
+                {
+                    String peak = line.substring(p7 + 1, p8);
+                    peak.replace("Bar", "");
+                    outLog.peakPressureBar = peak.toFloat();
+
+                    String status = line.substring(p8 + 1);
+                    outLog.syncStatus = status.length() > 0 ? status.charAt(0) : 'P';
+                }
+                else
+                {
+                    outLog.peakPressureBar = outLog.medianPressureBar;
+                }
+            }
+            else
+            {
+                String pressure = line.substring(p5 + 1, p6);
+                pressure.replace("Bar", "");
+                outLog.peakPressureBar = pressure.toFloat();
+                outLog.minimumPressureBar = outLog.peakPressureBar;
+                outLog.medianPressureBar = outLog.peakPressureBar;
+
+                String status = line.substring(p6 + 1);
+                outLog.syncStatus = status.length() > 0 ? status.charAt(0) : 'P';
+            }
 
             outLog.reserved[0] = 0;
             outLog.reserved[1] = 0;
@@ -546,6 +590,8 @@ String formatLogAsCSV(const TestLog &log)
     csv += modeStr + ",";
     csv += String(log.durationSec) + "s,";
     csv += String(log.totalVolumeLiters, 3) + "L,";
+    csv += String(log.minimumPressureBar, 3) + "Bar,";
+    csv += String(log.medianPressureBar, 3) + "Bar,";
     csv += String(log.peakPressureBar, 3) + "Bar,";
     csv += String(log.syncStatus);
     return csv;

@@ -116,7 +116,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
   <div style="overflow-x:auto;">
     <table>
-      <thead><tr><th>ID</th><th>Site</th><th>Vol(L)</th><th>Peak</th><th>Sec</th><th>Del</th></tr></thead>
+      <thead><tr><th>ID</th><th>Site</th><th>Vol(L)</th><th>Min</th><th>Median</th><th>Peak</th><th>Sec</th><th>Del</th></tr></thead>
       <tbody id="logsBody"></tbody>
     </table>
   </div>
@@ -221,6 +221,7 @@ async function refreshLogs() {
     d.logs.forEach((l) => {
       tbody.innerHTML += `<tr>
         <td>#${l.id}</td><td>${l.site}</td><td>${l.vol.toFixed(2)}</td>
+        <td>${l.minPres.toFixed(2)}</td><td>${l.medianPres.toFixed(2)}</td>
         <td>${l.pres.toFixed(2)}</td><td>${l.sec}</td>
         <td><button class="red" style="padding:3px 6px;margin:0;" onclick="delLog(${l.idx})">X</button></td>
       </tr>`;
@@ -257,7 +258,7 @@ notify('Test Aborted');
 refreshStatus();
 }
 async function delLog(idx) {
-await api(/api/del_log?idx=${idx});
+await api(`/api/del_log?idx=${idx}`);
 notify('Log Deleted');
 refreshLogs();
 }
@@ -278,12 +279,12 @@ notify('Pressure Sensor Zeroed & Saved');
 }
 async function saveK() {
 const k = document.getElementById('kInput').value;
-await api(/api/kcal?k=${k});
+await api(`/api/kcal?k=${k}`);
 notify('K-Factor Saved to FRAM');
 }
 async function saveMaxBar() {
 const b = document.getElementById('maxBarInput').value;
-await api(/api/pmax?bar=${b});
+await api(`/api/pmax?bar=${b}`);
 notify('Max Pressure Saved to FRAM');
 }
 async function testBuzzer() {
@@ -377,7 +378,7 @@ static void handleApiStatus()
     json += "\"kFactor\":" + String(getFlowKFactor(), 2) + ",";
     json += "\"maxBar\":" + String(getMaxPressureBar(), 1) + ",";
     json += "\"sd\":" + String(isSDCardReady() ? "true" : "false") + ",";
-    json += "\"fw\":\"" + String(FIRMWARE_VERSION) + "\"";
+    json += "\"fw\":\"" + String(FIRMWARE_VERSION) + "\",";
     json += "\"lang\":\"" + String(isLanguageIndonesian() ? "id" : "en") + "\"";
     json += "}";
     server.send(200, "application/json", json);
@@ -416,6 +417,8 @@ static void handleApiLogs()
             json += "\x22id\x22:" + String(log.logId) + ",";
             json += "\x22site\x22:\x22" + String(log.siteAddress) + "\x22,";
             json += "\x22vol\x22:" + String(log.totalVolumeLiters, 2) + ",";
+            json += "\x22minPres\x22:" + String(log.minimumPressureBar, 2) + ",";
+            json += "\x22medianPres\x22:" + String(log.medianPressureBar, 2) + ",";
             json += "\x22pres\x22:" + String(log.peakPressureBar, 2) + ",";
             json += "\x22sec\x22:" + String(log.durationSec);
             json += "}";
@@ -427,7 +430,7 @@ static void handleApiLogs()
 static void handleApiLogsCSV()
 {
     uint16_t count = getStoredLogCount();
-    String csv = "ID,SITE_ADDRESS,MODE,DURATION,VOLUME,PEAK_PRESSURE,STATUS\n";
+    String csv = "ID,SITE_ADDRESS,MODE,DURATION,VOLUME,MIN_PRESSURE,MEDIAN_PRESSURE,PEAK_PRESSURE,STATUS\n";
     TestLog log;
     for (uint16_t i = 0; i < count; i++)
     {

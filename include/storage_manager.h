@@ -24,16 +24,18 @@ enum SiteSaveResult
 
 SiteSaveResult saveSiteToSD(const String &site);
 
-// Fixed-size 44-byte structure stored sequentially in FRAM
+// Fixed-size 52-byte structure stored sequentially in FRAM
 struct TestLog {
     uint32_t logId;             // Sequential test ID (1, 2, 3...)
     uint32_t durationSec;       // How long the test ran in seconds
     float totalVolumeLiters;    // Measured water volume in Liters
     float peakPressureBar;      // Maximum water pressure recorded in Bar
+    float minimumPressureBar;   // Minimum water pressure recorded in Bar
+    float medianPressureBar;    // Median water pressure recorded in Bar
     uint8_t testMode;           // 0 = Full Test, 1 = Pressure Only, 2 = Volume Only
     char syncStatus;            // 'P' = Pending sync, 'S' = Synced to phone
     char siteAddress[24];       // Site address / Customer ID (up to 23 chars + null terminator)
-    uint8_t reserved[2];        // 2-byte padding for clean 44-byte alignment
+    uint8_t reserved[2];        // 2-byte padding
 };
 
 // Initialize FRAM chip, microSD card, and load saved calibration values
@@ -50,7 +52,9 @@ uint16_t getPreloadedSiteCount();
 String getPreloadedSite(uint16_t index);
 
 // --- Test Log Management (FRAM + SD Backup) ---
-SaveLogResult saveNewTestLog(const String& siteAddress, uint32_t durationSec, float volumeLiters, float peakPressureBar, uint8_t testMode);
+SaveLogResult saveNewTestLog(const String& siteAddress, uint32_t durationSec, float volumeLiters,
+                             float peakPressureBar, float minimumPressureBar,
+                             float medianPressureBar, uint8_t testMode);
 bool readTestLogByIndex(uint16_t index, TestLog& outLog);
 bool deleteTestLogByIndex(uint16_t index);
 void markLogAsSynced(uint16_t index);

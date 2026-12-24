@@ -101,6 +101,70 @@ static uint8_t activeTestMode = 0;
 static uint32_t targetDurationSec = 900;
 static unsigned long testStartTime = 0;
 static float testPeakPressure = 0.0f;
+static float testMinimumPressure = 0.0f;
+static float testMedianPressure = 0.0f;
+
+#define MAX_PRESSURE_SAMPLES 4096
+static float pressureSamples[MAX_PRESSURE_SAMPLES];
+static uint16_t pressureSampleCount = 0;
+static unsigned long lastPressureSampleTime = 0;
+
+static void resetPressureStatistics()
+{
+    testPeakPressure = 0.0f;
+    testMinimumPressure = 0.0f;
+    testMedianPressure = 0.0f;
+    pressureSampleCount = 0;
+    lastPressureSampleTime = 0;
+}
+
+static void addPressureSample(float pressure)
+{
+    if (pressureSampleCount < MAX_PRESSURE_SAMPLES)
+    {
+        pressureSamples[pressureSampleCount++] = pressure;
+    }
+    else
+    {
+        memmove(pressureSamples, pressureSamples + 1,
+                (MAX_PRESSURE_SAMPLES - 1) * sizeof(float));
+        pressureSamples[MAX_PRESSURE_SAMPLES - 1] = pressure;
+    }
+
+    if (pressureSampleCount == 1)
+        testMinimumPressure = pressure;
+    else if (pressure < testMinimumPressure)
+        testMinimumPressure = pressure;
+
+    if (pressure > testPeakPressure)
+        testPeakPressure = pressure;
+
+    static float sortedPressureSamples[MAX_PRESSURE_SAMPLES];
+    memcpy(sortedPressureSamples, pressureSamples,
+           pressureSampleCount * sizeof(float));
+
+    for (uint16_t i = 1; i < pressureSampleCount; i++)
+    {
+        float value = sortedPressureSamples[i];
+        int16_t j = i - 1;
+        while (j >= 0 && sortedPressureSamples[j] > value)
+        {
+            sortedPressureSamples[j + 1] = sortedPressureSamples[j];
+            j--;
+        }
+        sortedPressureSamples[j + 1] = value;
+    }
+
+    if ((pressureSampleCount & 1) != 0)
+    {
+        testMedianPressure = sortedPressureSamples[pressureSampleCount / 2];
+    }
+    else
+    {
+        testMedianPressure = (sortedPressureSamples[(pressureSampleCount / 2) - 1] +
+                              sortedPressureSamples[pressureSampleCount / 2]) / 2.0f;
+    }
+}
 
 enum TestMethod
 {
@@ -162,7 +226,9 @@ static void finishAndSaveTest(uint32_t elapsedSec)
     float totalVol = getTotalVolumeLiters();
     String siteToSave = (activeSiteAddress.length() > 0) ? activeSiteAddress : "UNASSIGNED";
 
-    SaveLogResult res = saveNewTestLog(siteToSave, elapsedSec, totalVol, testPeakPressure, activeTestMode);
+    SaveLogResult res = saveNewTestLog(siteToSave, elapsedSec, totalVol,
+                                       testPeakPressure, testMinimumPressure,
+                                       testMedianPressure, activeTestMode);
     if (res == SAVE_OK)
         showToast(isSDCardReady() ? "Saved to FRAM + SD!" : "Test Saved to FRAM!");
     else if (res == SAVE_OVERWROTE_SYNCED)
@@ -457,7 +523,7 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
         targetDurationSec = 0;
 
         resetFlowCounters();
-        testPeakPressure = 0.0f;
+        resetPressureStatistics();
         testStartTime = millis();
 
         setSolenoidState(activeTestMode != 1);
@@ -487,7 +553,7 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
             targetDurationSec = (uint32_t)chosenMins * 60UL;
             targetVolumeLiters = 0.0f;
             resetFlowCounters();
-            testPeakPressure = 0.0f;
+            resetPressureStatistics();
             testStartTime = millis();
             setSolenoidState(activeTestMode != 1);
             beepBuzzer(100);
@@ -1132,8 +1198,12 @@ case SCR_SELECT_VOLUME:
     case SCR_TEST_RUNNING:
     {
         float livePres = readLivePressureBar();
-        if (livePres > testPeakPressure)
-            testPeakPressure = livePres;
+        unsigned long nowMs = millis();
+        if (pressureSampleCount == 0 || (nowMs - lastPressureSampleTime) >= 500)
+        {
+            addPressureSample(livePres);
+            lastPressureSampleTime = nowMs;
+        }
         uint32_t elapsedSec = (millis() - testStartTime) / 1000UL;
         if (targetDurationSec > 0 && elapsedSec >= targetDurationSec)
         {
@@ -1171,6 +1241,17 @@ case SCR_SELECT_VOLUME:
         tft.setCursor(20, 72);
         tft.print(livePres, 2);
         tft.print("  ");
+        tft.setTextSize(1);
+        tft.setTextColor(COL_MUTED, COL_CARD);
+        tft.setCursor(20, 104);
+        tft.print("MIN ");
+        tft.print(testMinimumPressure, 2);
+        tft.print("  MED ");
+        tft.print(testMedianPressure, 2);
+        tft.setCursor(20, 116);
+        tft.print("MAX ");
+        tft.print(testPeakPressure, 2);
+        tft.setTextSize(3);
         tft.setTextColor(COL_GREEN, COL_CARD);
         tft.setCursor(175, 72);
         tft.print(getTotalVolumeLiters(), 3);
@@ -1398,14 +1479,19 @@ case SCR_VIEW_LOGS:
             tft.print(" L");
 
             tft.setCursor(20, 124);
-            tft.print("Peak P : ");
-            tft.print(log.peakPressureBar, 2);
+            tft.print("Min P  : ");
+            tft.print(log.minimumPressureBar, 2);
             tft.print(" Bar");
 
             tft.setCursor(20, 156);
-            tft.print("Time   : ");
-            tft.print(log.durationSec);
-            tft.print(" sec");
+            tft.print("Med P  : ");
+            tft.print(log.medianPressureBar, 2);
+            tft.print(" Bar");
+
+            tft.setCursor(20, 188);
+            tft.print("Max P  : ");
+            tft.print(log.peakPressureBar, 2);
+            tft.print(" Bar");
         }
         else
         {
@@ -1720,8 +1806,10 @@ bool remoteStartTest(uint8_t mode, uint16_t durationMinutes)
         return false;
     activeTestMode = (mode > 2) ? 0 : mode;
     targetDurationSec = (uint32_t)durationMinutes * 60UL;
+    activeTestMethod = TEST_BY_TIME;
+    targetVolumeLiters = 0.0f;
     resetFlowCounters();
-    testPeakPressure = 0.0f;
+    resetPressureStatistics();
     testStartTime = millis();
     setSolenoidState(activeTestMode != 1);
     beepBuzzer(100);
