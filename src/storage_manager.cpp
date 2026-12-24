@@ -8,7 +8,6 @@
 static FRAM fram;
 static bool framReady = false;
 static bool sdReady = false;
-static uint8_t activeFramAddress = FRAM_I2C_ADDRESS;
 
 // In-memory cache of pre-loaded customer sites from /customers/sites.csv
 static String preloadedSites[MAX_PRELOADED_SITES];
@@ -23,8 +22,7 @@ static uint16_t preloadedSiteCount = 0;
 // 0x000C - 0x000D : uint16_t - Total Stored Log Count (0 to 15)
 // 0x0010 - 0x0013 : uint32_t - Lifetime Sequential Log ID Counter
 // 0x0014 - 0x0017 : Float - Max Pressure Transmitter Rating (Bar)
-// 0x0018 - 0x001B : uint32_t - Log format version
-// 0x0100 onwards  : Array of TestLog structs (52 bytes * 15 = 780 bytes)
+// 0x0100 onwards  : Array of TestLog structs (44 bytes * 15 = 660 bytes)
 // =========================================================================
 #define ADDR_MAGIC_HEADER 0x0000
 #define ADDR_FLOW_K_FACTOR 0x0004
@@ -32,82 +30,9 @@ static uint16_t preloadedSiteCount = 0;
 #define ADDR_LOG_COUNT 0x000C
 #define ADDR_NEXT_LOG_ID 0x0010
 #define ADDR_MAX_PRESSURE_BAR 0x0014
-#define ADDR_LOG_FORMAT_VERSION 0x0018
 #define ADDR_LOGS_START 0x0100
 
 #define FRAM_MAGIC_VALUE 0x57415452UL
-#define LOG_FORMAT_VERSION 3
-
-static bool probeI2CAddress(uint8_t address)
-{
-    Wire.beginTransmission(address);
-    return (Wire.endTransmission() == 0);
-}
-
-static void scanI2CBus()
-{
-    Serial.println("[Storage] I2C scan:");
-    uint8_t foundCount = 0;
-    for (uint8_t address = 1; address < 127; address++)
-    {
-        if (probeI2CAddress(address))
-        {
-            Serial.print("[Storage] Device found at 0x");
-            if (address < 16)
-                Serial.print("0");
-            Serial.println(address, HEX);
-            foundCount++;
-        }
-    }
-    if (foundCount == 0)
-        Serial.println("[Storage] No I2C devices found.");
-}
-
-static bool writeFramBytes(uint16_t memAddr, const uint8_t *data, uint16_t size)
-{
-    while (size > 0)
-    {
-        uint8_t chunkSize = (size > 24) ? 24 : size;
-        Wire.beginTransmission(activeFramAddress);
-        Wire.write((uint8_t)(memAddr >> 8));
-        Wire.write((uint8_t)(memAddr & 0xFF));
-        for (uint8_t i = 0; i < chunkSize; i++)
-            Wire.write(data[i]);
-
-        if (Wire.endTransmission() != 0)
-            return false;
-
-        memAddr += chunkSize;
-        data += chunkSize;
-        size -= chunkSize;
-        delayMicroseconds(500);
-    }
-    return true;
-}
-
-static bool readFramBytes(uint16_t memAddr, uint8_t *data, uint16_t size)
-{
-    while (size > 0)
-    {
-        uint8_t chunkSize = (size > 24) ? 24 : size;
-        Wire.beginTransmission(activeFramAddress);
-        Wire.write((uint8_t)(memAddr >> 8));
-        Wire.write((uint8_t)(memAddr & 0xFF));
-        if (Wire.endTransmission() != 0)
-            return false;
-
-        if (Wire.requestFrom(activeFramAddress, chunkSize) != chunkSize)
-            return false;
-        for (uint8_t i = 0; i < chunkSize; i++)
-            data[i] = Wire.read();
-
-        memAddr += chunkSize;
-        data += chunkSize;
-        size -= chunkSize;
-        delayMicroseconds(500);
-    }
-    return true;
-}
 
 static void appendLogToSDBackup(const TestLog &log)
 {
@@ -126,7 +51,7 @@ static void appendLogToSDBackup(const TestLog &log)
 
     if (writeHeader)
     {
-        f.println("ID,SITE_ADDRESS,MODE,DURATION,VOLUME,MIN_PRESSURE,AVERAGE_PRESSURE,PEAK_PRESSURE,STATUS");
+        f.println("ID,SITE_ADDRESS,MODE,DURATION,VOLUME,PEAK_PRESSURE,STATUS");
     }
     f.println(formatLogAsCSV(log));
     f.close();
@@ -135,42 +60,9 @@ static void appendLogToSDBackup(const TestLog &log)
 bool initStorageManager()
 {
     // 1. Mount MB85RC256V FRAM over I2C
-    Wire.setClock(100000);
-    int framInitResult = -12;
-    uint8_t framAddress = 0;
-
-    const uint32_t clockRates[] = {100000UL};
-    for (uint8_t clockIndex = 0; clockIndex < 1; clockIndex++)
+    if (fram.begin(FRAM_I2C_ADDRESS) != FRAM_OK)
     {
-        Wire.setClock(clockRates[clockIndex]);
-        for (uint8_t address = 0x50; address <= 0x57; address++)
-        {
-            if (!probeI2CAddress(address))
-                continue;
-
-            framInitResult = fram.begin(address);
-            if (framInitResult == FRAM_OK)
-            {
-                framAddress = address;
-                activeFramAddress = address;
-                break;
-            }
-        }
-        if (framAddress != 0)
-            break;
-        delay(50);
-    }
-
-    if (framAddress == 0)
-    {
-        Serial.print("[Storage] ERROR: MB85RC256V FRAM not found. Last code: ");
-        if (framInitResult == FRAM_ERROR_CONNECT)
-            Serial.println("FRAM_ERROR_CONNECT (-12)");
-        else if (framInitResult == FRAM_ERROR_I2C)
-            Serial.println("FRAM_ERROR_I2C (-11)");
-        else
-            Serial.println(framInitResult);
-        scanI2CBus();
+        Serial.println("[Storage] ERROR: MB85RC256V FRAM not found at 0x50!");
         framReady = false;
     }
     else
@@ -182,26 +74,12 @@ bool initStorageManager()
             Serial.println("[Storage] Blank FRAM detected. Formatting initial memory map...");
             fram.write32(ADDR_MAGIC_HEADER, FRAM_MAGIC_VALUE);
             saveCalibrationToFRAM(DEFAULT_FLOW_K_FACTOR, DEFAULT_PRESSURE_OFFSET, DEFAULT_MAX_PRESSURE_BAR);
-            uint8_t countBytes[2] = {0, 0};
-            uint32_t nextId = 1;
-            uint32_t formatVersion = LOG_FORMAT_VERSION;
-            writeFramBytes(ADDR_LOG_COUNT, countBytes, sizeof(countBytes));
-            writeFramBytes(ADDR_NEXT_LOG_ID, (uint8_t *)&nextId, sizeof(nextId));
-            writeFramBytes(ADDR_LOG_FORMAT_VERSION, (uint8_t *)&formatVersion, sizeof(formatVersion));
+            fram.write16(ADDR_LOG_COUNT, 0);
+            fram.write32(ADDR_NEXT_LOG_ID, 1);
         }
         else
         {
             Serial.println("[Storage] FRAM mounted successfully.");
-            if (fram.read32(ADDR_LOG_FORMAT_VERSION) != LOG_FORMAT_VERSION)
-            {
-                Serial.println("[Storage] Old log format detected. Clearing incompatible logs.");
-                uint8_t countBytes[2] = {0, 0};
-                uint32_t nextId = 1;
-                uint32_t formatVersion = LOG_FORMAT_VERSION;
-                writeFramBytes(ADDR_LOG_COUNT, countBytes, sizeof(countBytes));
-                writeFramBytes(ADDR_NEXT_LOG_ID, (uint8_t *)&nextId, sizeof(nextId));
-                writeFramBytes(ADDR_LOG_FORMAT_VERSION, (uint8_t *)&formatVersion, sizeof(formatVersion));
-            }
         }
     }
 
@@ -423,19 +301,10 @@ bool deleteTestLogByIndex(uint16_t index)
     return true;
 }
 
-SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, float volumeLiters,
-                             float peakPressureBar, float minimumPressureBar,
-                             float averagePressureBar, uint8_t testMode)
+SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, float volumeLiters, float peakPressureBar, uint8_t testMode)
 {
     if (!framReady)
-    {
-        Serial.println("[Storage] FRAM not ready. Attempting reinitialization...");
-        if (!initStorageManager())
-        {
-            Serial.println("[Storage] FRAM reinitialization failed.");
-            return SAVE_FRAM_NOT_READY;
-        }
-    }
+        return SAVE_ERROR;
 
     SaveLogResult result = SAVE_OK;
     uint16_t count = getStoredLogCount();
@@ -468,20 +337,12 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
     }
 
     uint32_t nextId = fram.read32(ADDR_NEXT_LOG_ID);
-    if (nextId == 0 || nextId == 0xFFFFFFFF)
-    {
-        nextId = 1;
-        fram.write32(ADDR_NEXT_LOG_ID, nextId);
-        Serial.println("[Storage] Repaired invalid Next Log ID.");
-    }
 
     TestLog newLog;
     newLog.logId = nextId;
     newLog.durationSec = durationSec;
     newLog.totalVolumeLiters = volumeLiters;
     newLog.peakPressureBar = peakPressureBar;
-    newLog.minimumPressureBar = minimumPressureBar;
-    newLog.averagePressureBar = averagePressureBar;
     newLog.testMode = testMode;
     newLog.syncStatus = 'P';
     memset(newLog.siteAddress, 0, sizeof(newLog.siteAddress));
@@ -490,68 +351,10 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
     newLog.reserved[1] = 0;
 
     uint16_t writeAddr = ADDR_LOGS_START + (count * sizeof(TestLog));
-    bool writeVerified = false;
-    TestLog writtenLog;
-    uint16_t writtenCount = 0;
-    uint32_t writtenNextId = 0;
+    fram.write(writeAddr, (uint8_t *)&newLog, sizeof(TestLog));
 
-    for (uint8_t retry = 0; retry < 3; retry++)
-    {
-        uint8_t countBytes[2];
-        countBytes[0] = (uint8_t)((count + 1) & 0xFF);
-        countBytes[1] = (uint8_t)(((count + 1) >> 8) & 0xFF);
-
-        uint8_t nextIdBytes[4];
-        uint32_t nextIdValue = nextId + 1;
-        memcpy(nextIdBytes, &nextIdValue, sizeof(nextIdBytes));
-
-        bool structWritten = writeFramBytes(writeAddr, (uint8_t *)&newLog, sizeof(TestLog));
-        bool countWritten = writeFramBytes(ADDR_LOG_COUNT, countBytes, sizeof(countBytes));
-        bool nextIdWritten = writeFramBytes(ADDR_NEXT_LOG_ID, nextIdBytes, sizeof(nextIdBytes));
-        delay(5);
-
-        bool structRead = readFramBytes(writeAddr, (uint8_t *)&writtenLog, sizeof(TestLog));
-        uint8_t countReadBytes[2] = {0, 0};
-        uint8_t nextIdReadBytes[4] = {0, 0, 0, 0};
-        bool countRead = readFramBytes(ADDR_LOG_COUNT, countReadBytes, sizeof(countReadBytes));
-        bool nextIdRead = readFramBytes(ADDR_NEXT_LOG_ID, nextIdReadBytes, sizeof(nextIdReadBytes));
-
-        writtenCount = (uint16_t)countReadBytes[0] | ((uint16_t)countReadBytes[1] << 8);
-        memcpy(&writtenNextId, nextIdReadBytes, sizeof(writtenNextId));
-
-        if (structWritten && countWritten && nextIdWritten &&
-            structRead && countRead && nextIdRead &&
-            writtenCount == count + 1 &&
-            writtenNextId == nextId + 1 &&
-            memcmp(&newLog, &writtenLog, sizeof(TestLog)) == 0)
-        {
-            writeVerified = true;
-            break;
-        }
-
-        Serial.print("[Storage] FRAM write retry ");
-        Serial.print(retry + 1);
-        Serial.println("/3");
-    }
-
-    if (!writeVerified)
-    {
-        Serial.println("[Storage] ERROR: FRAM write/read-back verification failed.");
-        Serial.print("[Storage] Count=");
-        Serial.print(writtenCount);
-        Serial.print(" NextID=");
-        Serial.println(writtenNextId);
-        Serial.print("[Storage] Struct match=");
-        Serial.println(memcmp(&newLog, &writtenLog, sizeof(TestLog)) == 0 ? "YES" : "NO");
-
-        if (sdReady)
-        {
-            appendLogToSDBackup(newLog);
-            Serial.println("[Storage] Test saved to SD backup after FRAM failure.");
-            return SAVE_SD_BACKUP_OK;
-        }
-        return SAVE_FRAM_VERIFY_ERROR;
-    }
+    fram.write16(ADDR_LOG_COUNT, count + 1);
+    fram.write32(ADDR_NEXT_LOG_ID, nextId + 1);
 
     // Also append a permanent backup copy to the microSD card if present
     appendLogToSDBackup(newLog);
@@ -637,7 +440,6 @@ bool readSDLogByIndex(uint16_t index, TestLog &outLog)
             int p4 = line.indexOf(',', p3 + 1);
             int p5 = line.indexOf(',', p4 + 1);
             int p6 = line.indexOf(',', p5 + 1);
-            int p7 = line.indexOf(',', p6 + 1);
 
             if (p1 < 0 || p2 < 0 || p3 < 0 ||
                 p4 < 0 || p5 < 0 || p6 < 0)
@@ -662,42 +464,13 @@ bool readSDLogByIndex(uint16_t index, TestLog &outLog)
             volume.replace("L", "");
             outLog.totalVolumeLiters = volume.toFloat();
 
-            if (p7 >= 0)
-            {
-                String minimum = line.substring(p5 + 1, p6);
-                minimum.replace("Bar", "");
-                outLog.minimumPressureBar = minimum.toFloat();
+            String pressure = line.substring(p5 + 1, p6);
+            pressure.replace("Bar", "");
+            outLog.peakPressureBar = pressure.toFloat();
 
-                String average = line.substring(p6 + 1, p7);
-                average.replace("Bar", "");
-                outLog.averagePressureBar = average.toFloat();
-
-                int p8 = line.indexOf(',', p7 + 1);
-                if (p8 >= 0)
-                {
-                    String peak = line.substring(p7 + 1, p8);
-                    peak.replace("Bar", "");
-                    outLog.peakPressureBar = peak.toFloat();
-
-                    String status = line.substring(p8 + 1);
-                    outLog.syncStatus = status.length() > 0 ? status.charAt(0) : 'P';
-                }
-                else
-                {
-                    outLog.peakPressureBar = outLog.averagePressureBar;
-                }
-            }
-            else
-            {
-                String pressure = line.substring(p5 + 1, p6);
-                pressure.replace("Bar", "");
-                outLog.peakPressureBar = pressure.toFloat();
-                outLog.minimumPressureBar = outLog.peakPressureBar;
-                outLog.averagePressureBar = outLog.peakPressureBar;
-
-                String status = line.substring(p6 + 1);
-                outLog.syncStatus = status.length() > 0 ? status.charAt(0) : 'P';
-            }
+            String status = line.substring(p6 + 1);
+            outLog.syncStatus = status.length() > 0 ?
+                                status.charAt(0) : 'P';
 
             outLog.reserved[0] = 0;
             outLog.reserved[1] = 0;
@@ -773,8 +546,6 @@ String formatLogAsCSV(const TestLog &log)
     csv += modeStr + ",";
     csv += String(log.durationSec) + "s,";
     csv += String(log.totalVolumeLiters, 3) + "L,";
-    csv += String(log.minimumPressureBar, 3) + "Bar,";
-    csv += String(log.averagePressureBar, 3) + "Bar,";
     csv += String(log.peakPressureBar, 3) + "Bar,";
     csv += String(log.syncStatus);
     return csv;
