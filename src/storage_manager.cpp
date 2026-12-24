@@ -324,7 +324,14 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
                              float averagePressureBar, uint8_t testMode)
 {
     if (!framReady)
-        return SAVE_ERROR;
+    {
+        Serial.println("[Storage] FRAM not ready. Attempting reinitialization...");
+        if (!initStorageManager())
+        {
+            Serial.println("[Storage] FRAM reinitialization failed.");
+            return SAVE_FRAM_NOT_READY;
+        }
+    }
 
     SaveLogResult result = SAVE_OK;
     uint16_t count = getStoredLogCount();
@@ -373,25 +380,43 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
     newLog.reserved[1] = 0;
 
     uint16_t writeAddr = ADDR_LOGS_START + (count * sizeof(TestLog));
-    fram.write(writeAddr, (uint8_t *)&newLog, sizeof(TestLog));
-    fram.write16(ADDR_LOG_COUNT, count + 1);
-    fram.write32(ADDR_NEXT_LOG_ID, nextId + 1);
-
+    bool writeVerified = false;
     TestLog writtenLog;
-    fram.read(writeAddr, (uint8_t *)&writtenLog, sizeof(TestLog));
-    uint16_t writtenCount = fram.read16(ADDR_LOG_COUNT);
-    uint32_t writtenNextId = fram.read32(ADDR_NEXT_LOG_ID);
+    uint16_t writtenCount = 0;
+    uint32_t writtenNextId = 0;
 
-    if (writtenCount != count + 1 ||
-        writtenNextId != nextId + 1 ||
-        memcmp(&newLog, &writtenLog, sizeof(TestLog)) != 0)
+    for (uint8_t retry = 0; retry < 3; retry++)
+    {
+        fram.write(writeAddr, (uint8_t *)&newLog, sizeof(TestLog));
+        fram.write16(ADDR_LOG_COUNT, count + 1);
+        fram.write32(ADDR_NEXT_LOG_ID, nextId + 1);
+        delay(5);
+
+        fram.read(writeAddr, (uint8_t *)&writtenLog, sizeof(TestLog));
+        writtenCount = fram.read16(ADDR_LOG_COUNT);
+        writtenNextId = fram.read32(ADDR_NEXT_LOG_ID);
+
+        if (writtenCount == count + 1 &&
+            writtenNextId == nextId + 1 &&
+            memcmp(&newLog, &writtenLog, sizeof(TestLog)) == 0)
+        {
+            writeVerified = true;
+            break;
+        }
+
+        Serial.print("[Storage] FRAM write retry ");
+        Serial.print(retry + 1);
+        Serial.println("/3");
+    }
+
+    if (!writeVerified)
     {
         Serial.println("[Storage] ERROR: FRAM write/read-back verification failed.");
         Serial.print("[Storage] Count=");
         Serial.print(writtenCount);
         Serial.print(" NextID=");
         Serial.println(writtenNextId);
-        return SAVE_ERROR;
+        return SAVE_FRAM_VERIFY_ERROR;
     }
 
     // Also append a permanent backup copy to the microSD card if present

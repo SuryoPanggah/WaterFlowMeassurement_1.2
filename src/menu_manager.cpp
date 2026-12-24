@@ -216,6 +216,10 @@ static void finishAndSaveTest(uint32_t elapsedSec)
         showToast("Saved (Old Synced Replaced)");
     else if (res == SAVE_OVERWROTE_PENDING)
         showToast("Saved (Oldest Overwritten)");
+    else if (res == SAVE_FRAM_NOT_READY)
+        showToast("FRAM Not Detected!");
+    else if (res == SAVE_FRAM_VERIFY_ERROR)
+        showToast("FRAM Write Failed!");
     else
         showToast("FRAM Save Error!");
 
