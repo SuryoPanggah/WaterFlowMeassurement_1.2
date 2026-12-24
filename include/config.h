@@ -28,7 +28,7 @@
 // =========================================================================
 #define I2C_SDA_PIN                 21
 #define I2C_SCL_PIN                 22
-#define I2C_CLOCK_SPEED             400000  // 400kHz Fast Mode
+#define I2C_CLOCK_SPEED             100000  // 100kHz Standard Mode for reliable FRAM communication
 
 #define FRAM_I2C_ADDRESS            0x50    // MB85RC256V default address
 
