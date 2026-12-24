@@ -37,6 +37,31 @@ static uint16_t preloadedSiteCount = 0;
 #define FRAM_MAGIC_VALUE 0x57415452UL
 #define LOG_FORMAT_VERSION 3
 
+static bool probeI2CAddress(uint8_t address)
+{
+    Wire.beginTransmission(address);
+    return (Wire.endTransmission() == 0);
+}
+
+static void scanI2CBus()
+{
+    Serial.println("[Storage] I2C scan:");
+    uint8_t foundCount = 0;
+    for (uint8_t address = 1; address < 127; address++)
+    {
+        if (probeI2CAddress(address))
+        {
+            Serial.print("[Storage] Device found at 0x");
+            if (address < 16)
+                Serial.print("0");
+            Serial.println(address, HEX);
+            foundCount++;
+        }
+    }
+    if (foundCount == 0)
+        Serial.println("[Storage] No I2C devices found.");
+}
+
 static void appendLogToSDBackup(const TestLog &log)
 {
     if (!sdReady)
@@ -63,17 +88,40 @@ static void appendLogToSDBackup(const TestLog &log)
 bool initStorageManager()
 {
     // 1. Mount MB85RC256V FRAM over I2C
-    int framInitResult = fram.begin(FRAM_I2C_ADDRESS);
-    if (framInitResult != FRAM_OK)
+    int framInitResult = -12;
+    uint8_t framAddress = 0;
+
+    const uint32_t clockRates[] = {I2C_CLOCK_SPEED, 100000UL};
+    for (uint8_t clockIndex = 0; clockIndex < 2; clockIndex++)
     {
+        Wire.setClock(clockRates[clockIndex]);
+        for (uint8_t address = 0x50; address <= 0x57; address++)
+        {
+            if (!probeI2CAddress(address))
+                continue;
+
+            framInitResult = fram.begin(address);
+            if (framInitResult == FRAM_OK)
+            {
+                framAddress = address;
+                break;
+            }
+        }
+        if (framAddress != 0)
+            break;
         delay(50);
-        framInitResult = fram.begin(FRAM_I2C_ADDRESS);
     }
 
-    if (framInitResult != FRAM_OK || !fram.isConnected())
+    if (framAddress == 0)
     {
-        Serial.print("[Storage] ERROR: MB85RC256V FRAM not found at 0x50! Code: ");
-        Serial.println(framInitResult);
+        Serial.print("[Storage] ERROR: MB85RC256V FRAM not found. Last code: ");
+        if (framInitResult == FRAM_ERROR_CONNECT)
+            Serial.println("FRAM_ERROR_CONNECT (-12)");
+        else if (framInitResult == FRAM_ERROR_I2C)
+            Serial.println("FRAM_ERROR_I2C (-11)");
+        else
+            Serial.println(framInitResult);
+        scanI2CBus();
         framReady = false;
     }
     else
