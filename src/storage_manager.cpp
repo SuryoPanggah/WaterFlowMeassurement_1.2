@@ -541,6 +541,15 @@ SaveLogResult saveNewTestLog(const String &siteAddress, uint32_t durationSec, fl
         Serial.print(writtenCount);
         Serial.print(" NextID=");
         Serial.println(writtenNextId);
+        Serial.print("[Storage] Struct match=");
+        Serial.println(memcmp(&newLog, &writtenLog, sizeof(TestLog)) == 0 ? "YES" : "NO");
+
+        if (sdReady)
+        {
+            appendLogToSDBackup(newLog);
+            Serial.println("[Storage] Test saved to SD backup after FRAM failure.");
+            return SAVE_SD_BACKUP_OK;
+        }
         return SAVE_FRAM_VERIFY_ERROR;
     }
 

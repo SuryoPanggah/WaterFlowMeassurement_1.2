@@ -220,6 +220,8 @@ static void finishAndSaveTest(uint32_t elapsedSec)
         showToast("FRAM Not Detected!");
     else if (res == SAVE_FRAM_VERIFY_ERROR)
         showToast("FRAM Write Failed!");
+    else if (res == SAVE_SD_BACKUP_OK)
+        showToast("Saved to SD - FRAM Failed!");
     else
         showToast("FRAM Save Error!");
 

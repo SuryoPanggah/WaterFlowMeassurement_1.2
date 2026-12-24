@@ -11,6 +11,7 @@ enum SaveLogResult {
     SAVE_ERROR,                 // FRAM hardware failure
     SAVE_FRAM_NOT_READY,        // FRAM unavailable or disconnected
     SAVE_FRAM_VERIFY_ERROR,     // FRAM write/read-back mismatch
+    SAVE_SD_BACKUP_OK,          // FRAM failed, but SD backup completed
     SAVE_OK,                    // Saved cleanly into free space
     SAVE_OVERWROTE_SYNCED,      // Storage full: auto-deleted oldest synced ('S') log
     SAVE_OVERWROTE_PENDING      // Storage full: forced overwrite of oldest unsynced ('P') log
