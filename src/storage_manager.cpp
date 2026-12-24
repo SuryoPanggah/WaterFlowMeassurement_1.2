@@ -219,6 +219,63 @@ String getPreloadedSite(uint16_t index)
         return "";
     return preloadedSites[index];
 }
+SiteSaveResult saveSiteToSD(const String &site)
+{
+    String newSite = site;
+    newSite.trim();
+
+    // Validasi alamat
+    if (!sdReady || newSite.length() == 0 || newSite.length() > 23)
+        return SITE_SAVE_ERROR;
+
+    // Pastikan folder customers tersedia
+    if (!SD.exists("/customers"))
+    {
+        if (!SD.mkdir("/customers"))
+            return SITE_SAVE_ERROR;
+    }
+
+    // Muat daftar lokasi terbaru
+    reloadSitesFromSD();
+
+    // Periksa duplikasi (tidak membedakan huruf besar/kecil)
+    for (uint16_t i = 0; i < preloadedSiteCount; i++)
+    {
+        String existingSite = preloadedSites[i];
+        existingSite.trim();
+
+        if (existingSite.equalsIgnoreCase(newSite))
+            return SITE_SAVE_DUPLICATE;
+    }
+
+    // Periksa kapasitas daftar
+    if (preloadedSiteCount >= MAX_PRELOADED_SITES)
+        return SITE_SAVE_ERROR;
+
+    // Buka file dalam mode append
+    File file = SD.open(SD_SITES_CSV_PATH, FILE_APPEND);
+
+    if (!file)
+        return SITE_SAVE_ERROR;
+
+    // Jika file sudah memiliki isi, tambahkan baris baru
+    // Jika kosong, tulis header CSV terlebih dahulu
+    if (file.size() == 0)
+        file.println("SITE_ADDRESS");
+
+    bool writeOK = file.println(newSite) > 0;
+
+    file.flush();
+    file.close();
+
+    if (!writeOK)
+        return SITE_SAVE_ERROR;
+
+    // Perbarui daftar lokasi dalam RAM
+    reloadSitesFromSD();
+
+    return SITE_SAVE_OK;
+}
 
 // =========================================================================
 // TEST LOG MANAGEMENT (FRAM + SD BACKUP)
@@ -322,6 +379,114 @@ bool readTestLogByIndex(uint16_t index, TestLog &outLog)
     return true;
 }
 
+
+uint16_t getSDLogCount()
+{
+    if (!sdReady || !SD.exists("/logs/audit_backup.csv"))
+        return 0;
+
+    File file = SD.open("/logs/audit_backup.csv", FILE_READ);
+    if (!file)
+        return 0;
+
+    uint16_t count = 0;
+
+    // Lewati header CSV
+    if (file.available())
+        file.readStringUntil('\n');
+
+    while (file.available())
+    {
+        String line = file.readStringUntil('\n');
+        line.trim();
+
+        if (line.length() > 0)
+            count++;
+    }
+
+    file.close();
+    return count;
+}
+
+bool readSDLogByIndex(uint16_t index, TestLog &outLog)
+{
+    if (!sdReady || !SD.exists("/logs/audit_backup.csv"))
+        return false;
+
+    File file = SD.open("/logs/audit_backup.csv", FILE_READ);
+    if (!file)
+        return false;
+
+    // Lewati header
+    if (file.available())
+        file.readStringUntil('\n');
+
+    uint16_t currentIndex = 0;
+    bool found = false;
+
+    while (file.available())
+    {
+        String line = file.readStringUntil('\n');
+        line.trim();
+
+        if (line.length() == 0)
+            continue;
+
+        if (currentIndex == index)
+        {
+            int p1 = line.indexOf(',');
+            int p2 = line.indexOf(',', p1 + 1);
+            int p3 = line.indexOf(',', p2 + 1);
+            int p4 = line.indexOf(',', p3 + 1);
+            int p5 = line.indexOf(',', p4 + 1);
+            int p6 = line.indexOf(',', p5 + 1);
+
+            if (p1 < 0 || p2 < 0 || p3 < 0 ||
+                p4 < 0 || p5 < 0 || p6 < 0)
+                break;
+
+            outLog.logId = line.substring(0, p1).toInt();
+
+            String site = line.substring(p1 + 1, p2);
+            memset(outLog.siteAddress, 0, sizeof(outLog.siteAddress));
+            strncpy(outLog.siteAddress, site.c_str(),
+                    sizeof(outLog.siteAddress) - 1);
+
+            String mode = line.substring(p2 + 1, p3);
+            outLog.testMode = (mode == "FULL") ? 0 :
+                              (mode == "PRES") ? 1 : 2;
+
+            String duration = line.substring(p3 + 1, p4);
+            duration.replace("s", "");
+            outLog.durationSec = duration.toInt();
+
+            String volume = line.substring(p4 + 1, p5);
+            volume.replace("L", "");
+            outLog.totalVolumeLiters = volume.toFloat();
+
+            String pressure = line.substring(p5 + 1, p6);
+            pressure.replace("Bar", "");
+            outLog.peakPressureBar = pressure.toFloat();
+
+            String status = line.substring(p6 + 1);
+            outLog.syncStatus = status.length() > 0 ?
+                                status.charAt(0) : 'P';
+
+            outLog.reserved[0] = 0;
+            outLog.reserved[1] = 0;
+
+            found = true;
+            break;
+        }
+
+        currentIndex++;
+    }
+
+    file.close();
+    return found;
+}
+
+
 void markLogAsSynced(uint16_t index)
 {
     TestLog log;
@@ -380,8 +545,8 @@ String formatLogAsCSV(const TestLog &log)
     csv += String(log.siteAddress) + ",";
     csv += modeStr + ",";
     csv += String(log.durationSec) + "s,";
-    csv += String(log.totalVolumeLiters, 2) + "L,";
-    csv += String(log.peakPressureBar, 2) + "Bar,";
+    csv += String(log.totalVolumeLiters, 3) + "L,";
+    csv += String(log.peakPressureBar, 3) + "Bar,";
     csv += String(log.syncStatus);
     return csv;
 }

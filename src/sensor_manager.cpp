@@ -22,7 +22,7 @@ void initSensorManager() {
     solenoidIsOpen = false;
 
     pinMode(BUZZER_PIN, OUTPUT);
-    digitalWrite(BUZZER_PIN, LOW);
+    digitalWrite(BUZZER_PIN, HIGH);
 
     pinMode(PRESSURE_ADC_PIN, INPUT);
 
@@ -81,19 +81,54 @@ void resetFlowCounters() {
     lastFlowCalcTime = millis();
 }
 
-static float readRawPressureBar() {
+// static float readRawPressureBar() {
+//     uint32_t adcSum = 0;
+//     for (int i = 0; i < 16; i++) {
+//         adcSum += analogRead(PRESSURE_ADC_PIN);
+//         delayMicroseconds(200);
+//     }
+//     float avgADC = adcSum / 16.0f;
+//     float pinVoltage = (avgADC / 4095.0f) * 3.3f;
+
+
+//     // 0.5V-4.5V scaled via 10k/20k divider to 0.33V-3.00V across currentMaxPressureBar
+//     float rawBar = ((pinVoltage - 0.33f) / (3.00f - 0.33f)) * currentMaxPressureBar;
+//     return rawBar;
+// }
+
+float readRawPressureBar()
+{
     uint32_t adcSum = 0;
-    for (int i = 0; i < 16; i++) {
+
+    for (int i = 0; i < 16; i++)
+    {
         adcSum += analogRead(PRESSURE_ADC_PIN);
         delayMicroseconds(200);
     }
+
     float avgADC = adcSum / 16.0f;
     float pinVoltage = (avgADC / 4095.0f) * 3.3f;
 
-    // 0.5V-4.5V scaled via 10k/20k divider to 0.33V-3.00V across currentMaxPressureBar
-    float rawBar = ((pinVoltage - 0.33f) / (3.00f - 0.33f)) * currentMaxPressureBar;
+    // DIAGNOSTIC SERIAL
+    Serial.print("[PRESSURE] ADC: ");
+    Serial.print(avgADC, 1);
+
+    Serial.print(" | Voltage: ");
+    Serial.print(pinVoltage, 3);
+
+    Serial.print(" V | Offset: ");
+    Serial.print(pressureZeroOffset, 3);
+
+    Serial.print(" | Max Bar: ");
+    Serial.println(currentMaxPressureBar, 1);
+
+    // EXISTING PRESSURE CONVERSION
+    float rawBar = ((pinVoltage - 0.33f) /
+                    (3.00f - 0.33f)) * currentMaxPressureBar;
+
     return rawBar;
 }
+
 
 float readLivePressureBar() {
     float calibratedBar = readRawPressureBar() - pressureZeroOffset;
@@ -153,7 +188,7 @@ bool getSolenoidState() {
 }
 
 void beepBuzzer(uint16_t durationMs) {
-    digitalWrite(BUZZER_PIN, HIGH);
-    delay(durationMs);
     digitalWrite(BUZZER_PIN, LOW);
+    delay(durationMs);
+    digitalWrite(BUZZER_PIN, HIGH);
 }

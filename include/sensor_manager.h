@@ -15,6 +15,7 @@ void resetFlowCounters();
 // --- Water Pressure Functions ---
 float readLivePressureBar();
 void zeroPressureSensor();
+float readRawPressureBar();
 
 // --- Calibration Getters & Setters (Used by Menu, Web Portal & FRAM) ---
 void setFlowKFactor(float kFactor);

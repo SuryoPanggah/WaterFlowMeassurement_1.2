@@ -8,6 +8,8 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_ILI9341.h>
 
+#include "fonts/RobotoCondensed.h"
+
 extern Adafruit_ILI9341 tft;
 
 // =========================================================================
@@ -46,7 +48,12 @@ enum ScreenState
     SCR_CALIBRATE_FLOW,
     SCR_CALIBRATE_MAX_PRES,
     SCR_TFT_TEST,
-    SCR_DEVICE_STATUS
+    SCR_DEVICE_STATUS,
+    SCR_LANGUAGE_SETTINGS,
+
+      // New screens
+    SCR_SELECT_METHOD,
+    SCR_SELECT_VOLUME
 };
 
 enum KeyboardPurpose
@@ -67,7 +74,10 @@ static bool toastWasVisible = false;
 
 // Two-way synchronized UI Language State (false = English [default], true = Bahasa Indonesia)
 static bool langIsIndonesian = false;
-
+const char* TXT(const char* english, const char* indonesia)
+{
+    return langIsIndonesian ? indonesia : english;
+}
 bool isLanguageIndonesian() {
     return langIsIndonesian;
 }
@@ -92,12 +102,25 @@ static uint32_t targetDurationSec = 900;
 static unsigned long testStartTime = 0;
 static float testPeakPressure = 0.0f;
 
+enum TestMethod
+{
+    TEST_BY_TIME,
+    TEST_BY_VOLUME
+};
+
+static TestMethod activeTestMethod = TEST_BY_TIME;
+static float targetVolumeLiters = 0.0f;
+
 static const uint16_t durationPresetsMin[] = {15, 10, 5, 1, 0};
 static const int TOTAL_DURATION_PRESETS = 5;
+// Volume Based Presets
+static const float volumePresetsLiters[] = {2.0f, 4.0f, 6.0f, 8.0f, 0.0f};
+static const int TOTAL_VOLUME_PRESETS = 5;
 
 // Log Viewer & SD Site Picker Scroll Indices
 static int logViewIndex = 0;
 static int sdSiteIndex = 0;
+static bool viewingSDLogs = false;
 
 // Wi-Fi Scanner & Reusable Virtual Keyboard State
 static int scannedNetCount = 0;
@@ -161,23 +184,64 @@ static void drawHeader(const String &title)
     tft.fillRect(0, 0, 320, 32, COL_HEADER);
     tft.drawFastHLine(0, 32, 320, COL_ACCENT);
     tft.setTextColor(COL_ACCENT, COL_HEADER);
-    tft.setTextSize(2);
-    tft.setCursor(10, 8);
+    tft.setFont(&RobotoCondensed_VariableFont_wght12pt7b);
+    tft.setTextSize(1);
+    tft.setCursor(10, 24);
     tft.print(title);
+
+    tft.setFont(NULL);
 
     // Top-right SD & Battery status badge
     float v = getBatteryVoltage();
+    int batteryPct = getBatteryPercentage(v);
     tft.setTextSize(1);
     tft.setTextColor(isSDCardReady() ? COL_GREEN : COL_MUTED, COL_HEADER);
-    tft.setCursor(220, 6);
+    tft.setCursor(260, 6);
     tft.print(isSDCardReady() ? "[SD OK]" : "[NO SD]");
-    tft.setTextColor(COL_TEXT, COL_HEADER);
-    tft.setCursor(220, 18);
-    tft.print(v, 1);
-    tft.print("V ");
-    tft.print(getBatteryPercentage(v));
-    tft.print("%");
+
+    // BATTERY ICON
+int bx = 280;
+int by = 17;
+
+uint16_t batColor =
+    batteryPct > 50 ? COL_GREEN :
+    batteryPct > 20 ? COL_ACCENT :
+    ILI9341_RED;
+
+// Body
+tft.drawRect(bx, by, 22, 10, COL_TEXT);
+
+// Terminal
+tft.fillRect(bx + 22, by + 3, 3, 4, COL_TEXT);
+
+// Battery level
+int fillWidth = map(
+    constrain(batteryPct, 0, 100),
+    0, 100, 0, 18
+);
+
+if (fillWidth > 0)
+{
+    tft.fillRect(
+        bx + 2, by + 2,
+        fillWidth, 6,
+        batColor
+    );
 }
+
+    // tft.setTextColor(COL_TEXT, COL_HEADER);
+    // tft.setCursor(220, 18);
+    // tft.print(v, 1);
+    // tft.print("V ");
+    // tft.print(getBatteryPercentage(v));
+    // tft.print("%");
+    // Battery percentage
+tft.setTextColor(COL_TEXT, COL_HEADER);
+tft.setCursor(265, 18);
+tft.print(batteryPct);
+tft.print("%");
+}
+
 
 static void drawFooter(const String &hint)
 {
@@ -250,9 +314,9 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
             return;
         }
         if (upPressed)
-            cursorIdx = (cursorIdx <= 0) ? 2 : cursorIdx - 1;
+            cursorIdx = (cursorIdx <= 0) ? 3 : cursorIdx - 1;
         if (downPressed)
-            cursorIdx = (cursorIdx >= 2) ? 0 : cursorIdx + 1;
+            cursorIdx = (cursorIdx >= 3) ? 0 : cursorIdx + 1;
         if (selectPressed)
         {
             if (cursorIdx == 0)
@@ -275,10 +339,28 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
                     changeScreen(SCR_SD_SITE_PICKER, 0);
                 }
             }
-            else
+            else if (cursorIdx == 2)
             {
                 openKeyboard(KB_FOR_SITE_ADDR, activeSiteAddress, 23);
             }
+            else if (cursorIdx == 3)
+            {
+             if (activeSiteAddress.length() == 0)
+            {
+        showToast("Set Site Address First!");
+            }
+        else
+            {
+        SiteSaveResult result = saveSiteToSD(activeSiteAddress);
+
+        if (result == SITE_SAVE_OK)
+            showToast("Site Saved to SD!");
+        else if (result == SITE_SAVE_DUPLICATE)
+            showToast("Site Already Exists!");
+        else
+            showToast("Failed to Save Site!");
+    }
+}
         }
         return;
     }
@@ -318,10 +400,74 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
         if (selectPressed)
         {
             activeTestMode = (uint8_t)cursorIdx;
-            changeScreen(SCR_SELECT_DURATION, 0);
+            changeScreen(SCR_SELECT_METHOD, 0);
         }
         return;
     }
+
+    if (currentScreen == SCR_SELECT_METHOD)
+{
+    if (backPressed)
+    {
+        changeScreen(SCR_SELECT_MODE, activeTestMode);
+        return;
+    }
+
+    if (upPressed)
+        cursorIdx = (cursorIdx <= 0) ? 1 : cursorIdx - 1;
+
+    if (downPressed)
+        cursorIdx = (cursorIdx >= 1) ? 0 : cursorIdx + 1;
+
+    if (selectPressed)
+    {
+        activeTestMethod = (cursorIdx == 0)
+                               ? TEST_BY_TIME
+                               : TEST_BY_VOLUME;
+
+        if (activeTestMethod == TEST_BY_TIME)
+            changeScreen(SCR_SELECT_DURATION, 0);
+        else
+            changeScreen(SCR_SELECT_VOLUME, 0);
+    }
+
+    return;
+    }
+    if (currentScreen == SCR_SELECT_VOLUME)
+{
+    if (backPressed)
+    {
+        changeScreen(SCR_SELECT_METHOD, 1);
+        return;
+    }
+
+    if (upPressed)
+        cursorIdx = (cursorIdx <= 0)
+                        ? (TOTAL_VOLUME_PRESETS - 1)
+                        : cursorIdx - 1;
+
+    if (downPressed)
+        cursorIdx = (cursorIdx >= TOTAL_VOLUME_PRESETS - 1)
+                        ? 0
+                        : cursorIdx + 1;
+
+    if (selectPressed)
+    {
+        targetVolumeLiters = volumePresetsLiters[cursorIdx];
+        targetDurationSec = 0;
+
+        resetFlowCounters();
+        testPeakPressure = 0.0f;
+        testStartTime = millis();
+
+        setSolenoidState(activeTestMode != 1);
+        beepBuzzer(100);
+
+        changeScreen(SCR_TEST_RUNNING);
+    }
+
+    return;
+}
 
     if (currentScreen == SCR_SELECT_DURATION)
     {
@@ -334,10 +480,12 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
             cursorIdx = (cursorIdx <= 0) ? (TOTAL_DURATION_PRESETS - 1) : cursorIdx - 1;
         if (downPressed)
             cursorIdx = (cursorIdx >= TOTAL_DURATION_PRESETS - 1) ? 0 : cursorIdx + 1;
+
         if (selectPressed)
         {
             uint16_t chosenMins = durationPresetsMin[cursorIdx];
             targetDurationSec = (uint32_t)chosenMins * 60UL;
+            targetVolumeLiters = 0.0f;
             resetFlowCounters();
             testPeakPressure = 0.0f;
             testStartTime = millis();
@@ -502,52 +650,114 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
             changeScreen(SCR_MAIN_MENU, 2);
             return;
         }
-        if (upPressed || downPressed)
-            cursorIdx = (cursorIdx == 0) ? 1 : 0;
+        if (upPressed)
+        cursorIdx = (cursorIdx <= 0) ? 2 : cursorIdx - 1;
+        if (downPressed)
+        cursorIdx = (cursorIdx >= 2) ? 0 : cursorIdx + 1;
         if (selectPressed)
         {
             if (cursorIdx == 0)
             {
-                uint16_t total = getStoredLogCount();
-                if (total == 0)
-                    showToast("No Logs Stored");
-                else
-                {
-                    logViewIndex = total - 1;
-                    changeScreen(SCR_VIEW_LOGS);
-                }
-            }
+            viewingSDLogs = false;
+
+            uint16_t total = getStoredLogCount();
+
+            if (total == 0)
+                showToast("No FRAM Logs");
             else
             {
-                changeScreen(SCR_CLEAR_CONFIRM, 1);
+                logViewIndex = total - 1;
+                changeScreen(SCR_VIEW_LOGS);
             }
         }
-        return;
+
+        // SD CARD DATA
+        else if (cursorIdx == 1)
+        {
+            viewingSDLogs = true;
+
+            uint16_t total = getSDLogCount();
+
+            if (total == 0)
+                showToast("No SD Logs");
+            else
+            {
+                logViewIndex = total - 1;
+                changeScreen(SCR_VIEW_LOGS);
+            }
+        }
+
+        // CLEAR FRAM DATA
+        else if (cursorIdx == 2)
+        {
+            changeScreen(SCR_CLEAR_CONFIRM, 1);
+        }
     }
-    if (currentScreen == SCR_VIEW_LOGS)
+
+    return;
+}
+    // if (currentScreen == SCR_VIEW_LOGS)
+    // {
+    //     uint16_t total = getStoredLogCount();
+    //     if (backPressed || total == 0)
+    //     {
+    //         changeScreen(SCR_STORAGE_MENU, 0);
+    //         return;
+    //     }
+    //     if (upPressed)
+    //         logViewIndex = (logViewIndex + 1 >= total) ? 0 : logViewIndex + 1;
+    //     if (downPressed)
+    //         logViewIndex = (logViewIndex <= 0) ? total - 1 : logViewIndex - 1;
+    //     if (selectPressed)
+    //     {
+    //         deleteTestLogByIndex((uint16_t)logViewIndex);
+    //         showToast("Log Deleted");
+    //         uint16_t rem = getStoredLogCount();
+    //         if (rem == 0)
+    //             changeScreen(SCR_STORAGE_MENU, 0);
+    //         else if (logViewIndex >= rem)
+    //             logViewIndex = rem - 1;
+    //     }
+    //     return;
+    // }
+
+if (currentScreen == SCR_VIEW_LOGS)
+{
+    uint16_t total = viewingSDLogs
+        ? getSDLogCount()
+        : getStoredLogCount();
+
+    if (backPressed || total == 0)
     {
-        uint16_t total = getStoredLogCount();
-        if (backPressed || total == 0)
-        {
-            changeScreen(SCR_STORAGE_MENU, 0);
-            return;
-        }
-        if (upPressed)
-            logViewIndex = (logViewIndex + 1 >= total) ? 0 : logViewIndex + 1;
-        if (downPressed)
-            logViewIndex = (logViewIndex <= 0) ? total - 1 : logViewIndex - 1;
-        if (selectPressed)
-        {
-            deleteTestLogByIndex((uint16_t)logViewIndex);
-            showToast("Log Deleted");
-            uint16_t rem = getStoredLogCount();
-            if (rem == 0)
-                changeScreen(SCR_STORAGE_MENU, 0);
-            else if (logViewIndex >= rem)
-                logViewIndex = rem - 1;
-        }
+        changeScreen(SCR_STORAGE_MENU, viewingSDLogs ? 1 : 0);
         return;
     }
+
+    if (upPressed)
+        logViewIndex = (logViewIndex + 1 >= total)
+            ? 0 : logViewIndex + 1;
+
+    if (downPressed)
+        logViewIndex = (logViewIndex <= 0)
+            ? total - 1 : logViewIndex - 1;
+
+    // SELECT hanya menghapus data FRAM
+    if (selectPressed && !viewingSDLogs)
+    {
+        deleteTestLogByIndex((uint16_t)logViewIndex);
+        showToast("Log Deleted");
+
+        uint16_t rem = getStoredLogCount();
+
+        if (rem == 0)
+            changeScreen(SCR_STORAGE_MENU, 0);
+        else if (logViewIndex >= rem)
+            logViewIndex = rem - 1;
+    }
+
+    return;
+}
+
     if (currentScreen == SCR_CLEAR_CONFIRM)
     {
         if (backPressed)
@@ -651,33 +861,89 @@ void handleMenuInput(bool upPressed, bool downPressed, bool selectPressed, bool 
         return;
     }
     // --- 7. DEVICE SETTINGS & DEEP SLEEP ---
-    if (currentScreen == SCR_DEVICE_STATUS)
+//     if (currentScreen == SCR_DEVICE_STATUS)
+//     {
+//         if (backPressed)
+//         {
+//             changeScreen(SCR_MAIN_MENU, 4);
+//             return;
+//         }
+//         if (upPressed || downPressed)
+//         {
+//             cursorIdx = (cursorIdx == 0) ? 1 : 0;
+//             return;
+//         }
+//         if (selectPressed)
+//         {
+//             if (cursorIdx == 0)
+//             {
+//                 setLanguageIndonesian(!langIsIndonesian);
+//                 showToast(TR("Language: English", "Bahasa: Indonesia"));
+//             }
+//             else
+//             {
+//                 enterDeepSleep();
+//             }
+//         }
+//         return;
+//     }
+// }
+
+if (currentScreen == SCR_DEVICE_STATUS)
+{
+    if (backPressed)
     {
-        if (backPressed)
+        changeScreen(SCR_MAIN_MENU, 4);
+        return;
+    }
+    if (upPressed || downPressed)
+    {
+        cursorIdx = (cursorIdx == 0) ? 1 : 0;
+        needsFullRedraw = true;
+        return;
+    }
+    if (selectPressed)
+    {
+        if (cursorIdx == 0)
         {
-            changeScreen(SCR_MAIN_MENU, 4);
-            return;
+            cursorIdx = langIsIndonesian ? 1 : 0;
+            changeScreen(SCR_LANGUAGE_SETTINGS, cursorIdx);
         }
-        if (upPressed || downPressed)
+        else
         {
-            cursorIdx = (cursorIdx == 0) ? 1 : 0;
-            return;
-        }
-        if (selectPressed)
-        {
-            if (cursorIdx == 0)
-            {
-                setLanguageIndonesian(!langIsIndonesian);
-                showToast(TR("Language: English", "Bahasa: Indonesia"));
-            }
-            else
-            {
-                enterDeepSleep();
-            }
+            enterDeepSleep();
         }
         return;
     }
 }
+if (currentScreen == SCR_LANGUAGE_SETTINGS)
+{
+    if (backPressed)
+    {
+        changeScreen(SCR_DEVICE_STATUS, 0);
+        return;
+    }
+    if (upPressed || downPressed)
+    {
+        cursorIdx = (cursorIdx == 0) ? 1 : 0;
+        needsFullRedraw = true;
+        return;
+    }
+    if (selectPressed)
+    {
+        setLanguageIndonesian(cursorIdx == 1);
+        showToast(
+            langIsIndonesian
+                ? "Bahasa: Indonesia"
+                : "Language: English"
+        );
+
+        needsFullRedraw = true;
+        return;
+    }
+}
+}
+
 // =========================================================================
 // 2.8" ILI9341 TFT SCREEN RENDERING ENGINE
 // =========================================================================
@@ -705,16 +971,19 @@ void renderMenu()
     {
         if (needsFullRedraw)
         {
-            drawHeader("MAIN MENU");
+            drawHeader(TXT("MAIN MENU", "MENU UTAMA"));
             const char *items[] = {
-                "1. Start Field Test",
-                "2. Network / Sync",
-                "3. Stored Data",
-                "4. Hardware Tools",
-                "5. Device Status"};
+            TXT("1. Start Field Test", "1. Mulai Pengujian"),
+            TXT("2. Network / Sync", "2. Jaringan / Sinkron"),
+            TXT("3. Stored Data", "3. Data Tersimpan"),
+            TXT("4. Hardware Tools", "4. Perangkat Keras"),
+            TXT("5. Device Status", "5. Status Perangkat")};
             for (int i = 0; i < 5; i++)
                 drawMenuItem(i, items[i], i == cursorIdx);
-            drawFooter("UP/DN: Move   SEL: Open");
+            drawFooter(
+            TXT("UP/DN: Move   SEL: Open",
+                "ATAS/BAWAH: PILIH   SEL: BUKA")
+        );
         }
         break;
     }
@@ -722,21 +991,21 @@ void renderMenu()
     {
         if (needsFullRedraw)
         {
-            drawHeader("SITE LOCATION");
+            drawHeader(TXT("SITE LOCATION", "LOKASI PENGUJIAN"));
             tft.fillRoundRect(10, 40, 300, 34, 5, COL_CARD);
             tft.setTextColor(COL_MUTED, COL_CARD);
             tft.setTextSize(1);
             tft.setCursor(18, 46);
-            tft.print("ACTIVE SITE:");
+            tft.print(TXT("ACTIVE SITE:", "LOKASI AKTIF:"));
             tft.setTextColor(COL_ACCENT, COL_CARD);
             tft.setTextSize(2);
             tft.setCursor(18, 56);
-            tft.print(activeSiteAddress.length() > 0 ? activeSiteAddress : "(Not Set)");
-            String sdLabel = "Pick from SD (" + String(getPreloadedSiteCount()) + " sites)";
-            const char *opts[] = {"Use Current Site", sdLabel.c_str(), "Type New Address"};
-            for (int i = 0; i < 3; i++)
+            tft.print(activeSiteAddress.length() > 0 ? activeSiteAddress : TXT("(Not Set)", "(Belum Diatur)"));
+            String sdLabel = String(TXT("Pick from SD (", "Pilih dari SD (")) + String(getPreloadedSiteCount()) + String(TXT(" sites)", " lokasi)"));
+            const char *opts[] = { TXT("Use Current Site", "Gunakan Lokasi Aktif"), sdLabel.c_str(), TXT("Type New Address", "Input Alamat Baru"), TXT("Save Site to SD", "Simpan Lokasi ke SD")};
+            for (int i = 0; i < 4; i++)
             {
-                int y = 84 + (i * 36);
+                int y = 80 + (i * 36);
                 uint16_t bg = (i == cursorIdx) ? COL_ACCENT : COL_CARD;
                 uint16_t fg = (i == cursorIdx) ? COL_BG : COL_TEXT;
                 tft.fillRoundRect(10, y, 300, 30, 5, bg);
@@ -746,7 +1015,9 @@ void renderMenu()
                 tft.print(i == cursorIdx ? "> " : "  ");
                 tft.print(opts[i]);
             }
-            drawFooter("SEL: Choose   BACK: Return");
+            drawFooter(TXT(
+            "SEL: Choose   BACK: Return",
+            "SEL: Pilih   BACK: Kembali"));
         }
         break;
     }
@@ -755,7 +1026,12 @@ void renderMenu()
         if (needsFullRedraw)
         {
             uint16_t total = getPreloadedSiteCount();
-            drawHeader("SD SITES (" + String(sdSiteIndex + 1) + "/" + String(total) + ")");
+            String headerTitle = String(TXT("SAVED SITES (", "SITE TERSIMPAN (")) +
+                             String(sdSiteIndex + 1) + "/" +
+                             String(total) + ")";
+
+            drawHeader(headerTitle);
+
             int startIdx = (sdSiteIndex / 5) * 5;
             for (int i = 0; i < 5; i++)
             {
@@ -764,7 +1040,9 @@ void renderMenu()
                     break;
                 drawMenuItem(i, getPreloadedSite((uint16_t)idx), idx == sdSiteIndex);
             }
-            drawFooter("UP/DN: Scroll   SEL: Select Site");
+
+                drawFooter(TXT("UP/DN: Scroll   SEL: Select Site",
+                                "ATAS/BAWAH: Geser   SEL: Pilih Lokasi"));
         }
         break;
     }
@@ -772,27 +1050,82 @@ void renderMenu()
     {
         if (needsFullRedraw)
         {
-            drawHeader("SELECT TEST MODE");
-            const char *modes[] = {"Full Test (Pres + Vol)", "Pressure Only (Closed)", "Volume Only (Open)"};
+            drawHeader(TXT("SELECT TEST MODE", "PILIH MODE PENGUJIAN"));
+            const char *modes[] = { TXT("Full Test (Pres + Vol)", "Pengujian Lengkap (Tekanan + Volume)"),
+                                    TXT("Pressure Only (Closed)", "Tekanan Saja (Tertutup)"),
+                                    TXT("Volume Only (Open)", "Volume Saja (Terbuka)")
+        };
             for (int i = 0; i < 3; i++)
                 drawMenuItem(i, modes[i], i == cursorIdx);
-            drawFooter("SEL: Confirm   BACK: Return");
+                drawFooter(TXT("SEL: Confirm   BACK: Return",
+                                "SEL: Pilih   BACK: Kembali"));
         }
         break;
     }
+
+    case SCR_SELECT_METHOD:
+{
+    if (needsFullRedraw)
+    {
+        drawHeader(TXT("SELECT TEST METHOD",
+                       "PILIH METODE PENGUJIAN"));
+
+        const char *methods[] = {
+            TXT("Time Based", "Berdasarkan Waktu"),
+            TXT("Volume Based", "Berdasarkan Volume")
+        };
+
+        for (int i = 0; i < 2; i++)
+            drawMenuItem(i, methods[i], i == cursorIdx);
+
+        drawFooter(TXT("SEL: Choose   BACK: Return",
+                       "SEL: Pilih   BACK: Kembali"));
+    }
+    break;
+}
+
+case SCR_SELECT_VOLUME:
+{
+    if (needsFullRedraw)
+    {
+        drawHeader(TXT("SELECT TARGET VOLUME",
+                       "PILIH TARGET VOLUME"));
+
+        for (int i = 0; i < TOTAL_VOLUME_PRESETS; i++)
+        {
+            String lbl = (volumePresetsLiters[i] == 0.0f)
+                             ? TXT("Manual (No Limit)",
+                                   "Manual (Tanpa Batas)")
+                             : String(volumePresetsLiters[i], 0) +
+                                   " Liter";
+
+            drawMenuItem(i, lbl, i == cursorIdx);
+        }
+
+        drawFooter(TXT("SEL: Choose   BACK: Return",
+                       "SEL: Pilih   BACK: Kembali"));
+    }
+    break;
+}
     case SCR_SELECT_DURATION:
     {
         if (needsFullRedraw)
         {
-            drawHeader("TEST DURATION");
+            drawHeader(TXT("TEST DURATION", "DURASI PENGUJIAN"));
             for (int i = 0; i < TOTAL_DURATION_PRESETS; i++)
             {
                 String lbl = (durationPresetsMin[i] == 0)
-                                 ? "Manual (No Time Limit)"
-                                 : String(durationPresetsMin[i]) + " Minutes" + (durationPresetsMin[i] == 15 ? " (Default)" : "");
+                             ? TXT("Manual (No Time Limit)",
+                                   "Manual (Tanpa Batas Waktu)")
+                             : String(durationPresetsMin[i]) +
+                                   TXT(" Minutes", " Menit") +
+                                   (durationPresetsMin[i] == 15
+                                        ? TXT(" (Default)", " (Standar)")
+                                        : "");
                 drawMenuItem(i, lbl, i == cursorIdx);
             }
-            drawFooter("SEL: START TEST   BACK: Return");
+            drawFooter(TXT("SEL: START TEST   BACK: Return",
+                       "SEL: MULAI UJI   BACK: Kembali"));
         }
         break;
     }
@@ -805,6 +1138,13 @@ void renderMenu()
         if (targetDurationSec > 0 && elapsedSec >= targetDurationSec)
         {
             finishAndSaveTest(targetDurationSec);
+            return;
+        }
+        if (activeTestMethod == TEST_BY_VOLUME &&
+        targetVolumeLiters > 0.0f &&
+        getTotalVolumeLiters() >= targetVolumeLiters)
+        {
+            finishAndSaveTest(elapsedSec);
             return;
         }
         if (needsFullRedraw)
@@ -833,11 +1173,11 @@ void renderMenu()
         tft.print("  ");
         tft.setTextColor(COL_GREEN, COL_CARD);
         tft.setCursor(175, 72);
-        tft.print(getTotalVolumeLiters(), 2);
+        tft.print(getTotalVolumeLiters(), 3);
         tft.print("  ");
         tft.setTextColor(COL_TEXT, COL_CARD);
         tft.setCursor(20, 158);
-        tft.print(getLiveFlowRateLPM(), 1);
+        tft.print(getLiveFlowRateLPM(), 3);
         tft.print("  ");
         uint32_t dispSec = (targetDurationSec > 0) ? (targetDurationSec - elapsedSec) : elapsedSec;
         char timeBuf[12];
@@ -958,48 +1298,134 @@ void renderMenu()
         }
         break;
     }
-    case SCR_STORAGE_MENU:
+    // case SCR_STORAGE_MENU:
+    // {
+    //     if (needsFullRedraw)
+    //     {
+    //         drawHeader("DATA (" + String(getStoredLogCount()) + "/" + String(MAX_STORED_LOGS) + ")");
+    //         drawMenuItem(0, "View FRAM Logs", cursorIdx == 0);
+    //         drawMenuItem(1, "Clear FRAM Memory", cursorIdx == 1);
+    //         drawFooter(isSDCardReady() ? "microSD Backup: ACTIVE" : "microSD Backup: NO CARD");
+    //     }
+    //     break;
+    // }
+    // case SCR_VIEW_LOGS:
+    // {
+    //     if (needsFullRedraw)
+    //     {
+    //         TestLog log;
+    //         if (readTestLogByIndex((uint16_t)logViewIndex, log))
+    //         {
+    //             drawHeader("LOG #" + String(log.logId) + " [" + String(log.syncStatus) + "]");
+    //             tft.fillRoundRect(10, 44, 300, 155, 6, COL_CARD);
+    //             tft.setTextColor(COL_ACCENT, COL_CARD);
+    //             tft.setTextSize(2);
+    //             tft.setCursor(20, 56);
+    //             tft.print(log.siteAddress);
+    //             tft.setTextColor(COL_TEXT, COL_CARD);
+    //             tft.setCursor(20, 92);
+    //             tft.print("Volume : ");
+    //             tft.print(log.totalVolumeLiters, 2);
+    //             tft.print(" L");
+    //             tft.setCursor(20, 124);
+    //             tft.print("Peak P : ");
+    //             tft.print(log.peakPressureBar, 2);
+    //             tft.print(" Bar");
+    //             tft.setCursor(20, 156);
+    //             tft.print("Time   : ");
+    //             tft.print(log.durationSec);
+    //             tft.print(" sec");
+    //         }
+    //         drawFooter("UP/DN: Next/Prev   SEL: Delete");
+    //     }
+    //     break;
+    // }
+
+case SCR_STORAGE_MENU:
+{
+    if (needsFullRedraw)
     {
-        if (needsFullRedraw)
-        {
-            drawHeader("DATA (" + String(getStoredLogCount()) + "/" + String(MAX_STORED_LOGS) + ")");
-            drawMenuItem(0, "View FRAM Logs", cursorIdx == 0);
-            drawMenuItem(1, "Clear FRAM Memory", cursorIdx == 1);
-            drawFooter(isSDCardReady() ? "microSD Backup: ACTIVE" : "microSD Backup: NO CARD");
-        }
-        break;
+        drawHeader("STORED DATA");
+
+        drawMenuItem(0, "FRAM DATA (" +
+                     String(getStoredLogCount()) + ")",
+                     cursorIdx == 0);
+
+        drawMenuItem(1, "SD CARD DATA (" +
+                     String(getSDLogCount()) + ")",
+                     cursorIdx == 1);
+
+        drawMenuItem(2, "Clear FRAM Memory",
+                     cursorIdx == 2);
+
+        drawFooter(isSDCardReady()
+                       ? "microSD: ACTIVE"
+                       : "microSD: NO CARD");
     }
-    case SCR_VIEW_LOGS:
+    break;
+}
+
+
+case SCR_VIEW_LOGS:
+{
+    if (needsFullRedraw)
     {
-        if (needsFullRedraw)
+        TestLog log;
+
+        bool logReadOK = viewingSDLogs
+            ? readSDLogByIndex((uint16_t)logViewIndex, log)
+            : readTestLogByIndex((uint16_t)logViewIndex, log);
+
+        if (logReadOK)
         {
-            TestLog log;
-            if (readTestLogByIndex((uint16_t)logViewIndex, log))
-            {
-                drawHeader("LOG #" + String(log.logId) + " [" + String(log.syncStatus) + "]");
-                tft.fillRoundRect(10, 44, 300, 155, 6, COL_CARD);
-                tft.setTextColor(COL_ACCENT, COL_CARD);
-                tft.setTextSize(2);
-                tft.setCursor(20, 56);
-                tft.print(log.siteAddress);
-                tft.setTextColor(COL_TEXT, COL_CARD);
-                tft.setCursor(20, 92);
-                tft.print("Volume : ");
-                tft.print(log.totalVolumeLiters, 2);
-                tft.print(" L");
-                tft.setCursor(20, 124);
-                tft.print("Peak P : ");
-                tft.print(log.peakPressureBar, 2);
-                tft.print(" Bar");
-                tft.setCursor(20, 156);
-                tft.print("Time   : ");
-                tft.print(log.durationSec);
-                tft.print(" sec");
-            }
-            drawFooter("UP/DN: Next/Prev   SEL: Delete");
+            String source = viewingSDLogs ? "SD" : "FRAM";
+
+            drawHeader("LOG #" + String(log.logId) +
+                       " [" + String(log.syncStatus) + "] " + source);
+
+            tft.fillRoundRect(10, 44, 300, 155, 6, COL_CARD);
+
+            tft.setTextColor(COL_ACCENT, COL_CARD);
+            tft.setTextSize(2);
+            tft.setCursor(20, 56);
+            tft.print(log.siteAddress);
+
+            tft.setTextColor(COL_TEXT, COL_CARD);
+
+            tft.setCursor(20, 92);
+            tft.print("Volume : ");
+            tft.print(log.totalVolumeLiters, 2);
+            tft.print(" L");
+
+            tft.setCursor(20, 124);
+            tft.print("Peak P : ");
+            tft.print(log.peakPressureBar, 2);
+            tft.print(" Bar");
+
+            tft.setCursor(20, 156);
+            tft.print("Time   : ");
+            tft.print(log.durationSec);
+            tft.print(" sec");
         }
-        break;
+        else
+        {
+            drawHeader("LOG READ ERROR");
+            tft.fillRoundRect(10, 44, 300, 155, 6, COL_CARD);
+
+            tft.setTextColor(COL_TEXT, COL_CARD);
+            tft.setTextSize(2);
+            tft.setCursor(25, 90);
+            tft.print("Cannot read log");
+        }
+
+        if (viewingSDLogs)
+            drawFooter("UP/DN: Browse   BACK: Return");
+        else
+            drawFooter("UP/DN: Browse   SEL: Delete");
     }
+    break;
+}
+
     case SCR_CLEAR_CONFIRM:
     {
         if (needsFullRedraw)
@@ -1080,33 +1506,33 @@ void renderMenu()
         }
         break;
     }
-    case SCR_DEVICE_STATUS:
-    {
-        if (needsFullRedraw)
-        {
-            drawHeader("DEVICE STATUS");
-            drawFooter("SEL: SHUT DOWN (DEEP SLEEP)");
-        }
-        float v = getBatteryVoltage();
-        tft.fillRoundRect(10, 45, 300, 155, 6, COL_CARD);
-        tft.setTextColor(COL_TEXT, COL_CARD);
-        tft.setTextSize(2);
-        tft.setCursor(22, 60);
-        tft.print("Battery : ");
-        tft.print(v, 2);
-        tft.print("V (");
-        tft.print(getBatteryPercentage(v));
-        tft.print("%)");
-        tft.setCursor(22, 92);
-        tft.print("microSD : ");
-        tft.print(isSDCardReady() ? "Mounted" : "Not Found");
-        tft.setCursor(22, 124);
-        tft.print("Max Pres: ");
-        tft.print(getMaxPressureBar(), 1);
-        tft.print(" Bar");
-        tft.setCursor(22, 156);
-        tft.print("Firmware: ");
-        tft.print(FIRMWARE_VERSION);
+    // case SCR_DEVICE_STATUS:
+    // {
+    //     if (needsFullRedraw)
+    //     {
+    //         drawHeader("DEVICE STATUS");
+    //         drawFooter("SEL: SHUT DOWN (DEEP SLEEP)");
+    //     }
+    //     float v = getBatteryVoltage();
+    //     tft.fillRoundRect(10, 45, 300, 155, 6, COL_CARD);
+    //     tft.setTextColor(COL_TEXT, COL_CARD);
+    //     tft.setTextSize(2);
+    //     tft.setCursor(22, 60);
+    //     tft.print("Battery : ");
+    //     tft.print(v, 2);
+    //     tft.print("V (");
+    //     tft.print(getBatteryPercentage(v));
+    //     tft.print("%)");
+    //     tft.setCursor(22, 92);
+    //     tft.print("microSD : ");
+    //     tft.print(isSDCardReady() ? "Mounted" : "Not Found");
+    //     tft.setCursor(22, 124);
+    //     tft.print("Max Pres: ");
+    //     tft.print(getMaxPressureBar(), 1);
+    //     tft.print(" Bar");
+    //     tft.setCursor(22, 156);
+    //     tft.print("Firmware: ");
+    //     tft.print(FIRMWARE_VERSION);
 
         // --- FUTURE PRODUCTION MULTI-RAIL DISPLAY (Uncomment with power_manager.cpp) ---
         /*
@@ -1128,8 +1554,137 @@ void renderMenu()
         tft.print("V");
         */
 
-        break;
+    //     break;
+    // }
+
+case SCR_DEVICE_STATUS:
+{
+    if (needsFullRedraw)
+    {
+        drawHeader("DEVICE STATUS");
+        drawFooter("UP/DN: MOVE   SEL: OPEN   BACK");
     }
+
+    // PANEL INFORMASI HARDWARE
+    float v = getBatteryVoltage();
+
+    tft.fillRoundRect(10, 42, 300, 112, 6, COL_CARD);
+
+    tft.setTextColor(COL_TEXT, COL_CARD);
+    tft.setTextSize(2);
+
+    tft.setCursor(20, 50);
+    tft.print("Battery : ");
+    tft.print(v, 2);
+    tft.print("V (");
+    tft.print(getBatteryPercentage(v));
+    tft.print("%)");
+
+    tft.setCursor(20, 75);
+    tft.print("microSD : ");
+    tft.print(isSDCardReady() ? "Mounted" : "Not Found");
+
+    tft.setCursor(20, 100);
+    tft.print("Max Pres: ");
+    tft.print(getMaxPressureBar(), 1);
+    tft.print(" Bar");
+
+    tft.setCursor(20, 125);
+    tft.print("Firmware: ");
+    tft.print(FIRMWARE_VERSION);
+
+
+    // PANEL MENU - POSISI LEBIH ATAS
+    tft.fillRoundRect(10, 150, 300, 68, 6, COL_CARD);
+
+    // LANGUAGE SETTINGS
+    tft.fillRoundRect(
+        16, 155, 288, 27, 4,
+        cursorIdx == 0 ? COL_ACCENT : COL_CARD
+    );
+
+    tft.setTextColor(
+        cursorIdx == 0 ? COL_BG : COL_TEXT,
+        cursorIdx == 0 ? COL_ACCENT : COL_CARD
+    );
+
+    tft.setCursor(25, 161);
+    tft.print("Language Settings");
+
+    // DEEP SLEEP
+    tft.fillRoundRect(
+        16, 186, 288, 27, 4,
+        cursorIdx == 1 ? COL_ACCENT : COL_CARD
+    );
+
+    tft.setTextColor(
+        cursorIdx == 1 ? COL_BG : COL_TEXT,
+        cursorIdx == 1 ? COL_ACCENT : COL_CARD
+    );
+
+    tft.setCursor(25, 192);
+    tft.print("Enter Deep Sleep");
+
+    break;
+
+}
+
+
+case SCR_LANGUAGE_SETTINGS:
+{
+    if (needsFullRedraw)
+    {
+        drawHeader("LANGUAGE SETTINGS");
+        drawFooter("UP/DN: MOVE   SEL: APPLY   BACK");
+
+        // PANEL MENU - POSISI LEBIH ATAS
+        tft.fillRoundRect(10, 36, 300, 120, 6, COL_CARD);
+
+        // ENGLISH
+        tft.fillRoundRect(
+            20, 45, 280, 40, 5,
+            cursorIdx == 0 ? COL_ACCENT : COL_CARD
+        );
+
+        tft.setTextSize(2);
+        tft.setTextColor(
+            cursorIdx == 0 ? COL_BG : COL_TEXT,
+            cursorIdx == 0 ? COL_ACCENT : COL_CARD
+        );
+
+        tft.setCursor(35, 56);
+        tft.print("English");
+
+        if (!langIsIndonesian)
+        {
+            tft.setCursor(245, 56);
+            tft.print("*");
+        }
+
+        // BAHASA INDONESIA
+        tft.fillRoundRect(
+            20, 100, 280, 40, 5,
+            cursorIdx == 1 ? COL_ACCENT : COL_CARD
+        );
+
+        tft.setTextColor(
+            cursorIdx == 1 ? COL_BG : COL_TEXT,
+            cursorIdx == 1 ? COL_ACCENT : COL_CARD
+        );
+
+        tft.setCursor(35, 111);
+        tft.print("Indonesia");
+
+        if (langIsIndonesian)
+        {
+            tft.setCursor(245, 111);
+            tft.print("*");
+        }
+    }
+
+    break;
+}
+
     }
     if (toastActive)
     {
@@ -1141,6 +1696,8 @@ void renderMenu()
     }
     needsFullRedraw = false;
 }
+
+
 // =========================================================================
 // WEB PORTAL REMOTE SYNCHRONIZATION HOOKS
 // =========================================================================

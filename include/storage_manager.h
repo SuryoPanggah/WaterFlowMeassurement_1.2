@@ -14,6 +14,16 @@ enum SaveLogResult {
     SAVE_OVERWROTE_PENDING      // Storage full: forced overwrite of oldest unsynced ('P') log
 };
 
+// Site storage
+enum SiteSaveResult
+{
+    SITE_SAVE_OK,
+    SITE_SAVE_DUPLICATE,
+    SITE_SAVE_ERROR
+};
+
+SiteSaveResult saveSiteToSD(const String &site);
+
 // Fixed-size 44-byte structure stored sequentially in FRAM
 struct TestLog {
     uint32_t logId;             // Sequential test ID (1, 2, 3...)
@@ -51,6 +61,10 @@ uint16_t getStoredLogCount();
 uint16_t getFreeLogSlots();
 uint8_t getStorageUsagePercent();
 uint16_t getPendingSyncCount();
+
+// --- SD Card Log Reading ---
+uint16_t getSDLogCount();
+bool readSDLogByIndex(uint16_t index, TestLog& outLog);
 
 // Helper to convert a log into a comma-separated string
 String formatLogAsCSV(const TestLog& log);
