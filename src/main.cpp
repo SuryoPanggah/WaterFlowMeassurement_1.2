@@ -88,14 +88,20 @@ void loop() {
     unsigned long now = millis();
     if (now - lastSensorReportTime >= 1000) {
         lastSensorReportTime = now;
+        float pressureBar = readLivePressureBar();
         Serial.print("[SENSORS] Pressure: ");
-        Serial.print(readLivePressureBar(), 2);
+        Serial.print(pressureBar, 2);
         Serial.print(" bar | Flow: ");
         Serial.print(getLiveFlowRateLPM(), 2);
         Serial.print(" L/min | Volume: ");
         Serial.print(getTotalVolumeLiters(), 3);
         Serial.print(" L | Pulses: ");
-        Serial.println(getFlowPulses());
+        Serial.print(getFlowPulses());
+        Serial.print(" | Pressure ADC: ");
+        Serial.print(getPressureAdcReading(), 1);
+        Serial.print(" | ADC voltage: ");
+        Serial.print(getPressureInputVoltage(), 3);
+        Serial.println(" V");
     }
 
     bool currUp     = digitalRead(BTN_UP_PIN);

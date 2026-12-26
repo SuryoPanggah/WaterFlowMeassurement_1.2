@@ -6,6 +6,8 @@ static volatile unsigned long pulseCount = 0;
 static float currentKFactor = DEFAULT_FLOW_K_FACTOR;         // Default: 11.0 for YF-B1
 static float pressureZeroOffset = DEFAULT_PRESSURE_OFFSET;  // Default: 0.0 Bar
 static float currentMaxPressureBar = DEFAULT_MAX_PRESSURE_BAR; // Default: 12.0 Bar (1.2 MPa)
+static float lastPressureAdcReading = 0.0f;
+static float lastPressureInputVoltage = 0.0f;
 
 static unsigned long lastFlowCalcTime = 0;
 static unsigned long lastPulseSnapshot = 0;
@@ -25,6 +27,7 @@ void initSensorManager() {
     digitalWrite(BUZZER_PIN, HIGH);
 
     pinMode(PRESSURE_ADC_PIN, INPUT);
+    analogSetPinAttenuation(PRESSURE_ADC_PIN, ADC_11db);
 
     pinMode(FLOW_SENSOR_PIN, INPUT_PULLUP);
     attachInterrupt(digitalPinToInterrupt(FLOW_SENSOR_PIN), flowPulseISR, RISING);
@@ -108,6 +111,8 @@ float readRawPressureBar()
 
     float avgADC = adcSum / 16.0f;
     float pinVoltage = (avgADC / 4095.0f) * 3.3f;
+    lastPressureAdcReading = avgADC;
+    lastPressureInputVoltage = pinVoltage;
 
     // EXISTING PRESSURE CONVERSION
     float rawBar = ((pinVoltage - 0.33f) /
@@ -116,6 +121,15 @@ float readRawPressureBar()
     return rawBar;
 }
 
+float getPressureAdcReading()
+{
+    return lastPressureAdcReading;
+}
+
+float getPressureInputVoltage()
+{
+    return lastPressureInputVoltage;
+}
 
 float readLivePressureBar() {
     float calibratedBar = readRawPressureBar() - pressureZeroOffset;

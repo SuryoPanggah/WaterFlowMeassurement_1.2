@@ -16,6 +16,8 @@ void resetFlowCounters();
 float readLivePressureBar();
 void zeroPressureSensor();
 float readRawPressureBar();
+float getPressureAdcReading();
+float getPressureInputVoltage();
 
 // --- Calibration Getters & Setters (Used by Menu, Web Portal & FRAM) ---
 void setFlowKFactor(float kFactor);
