@@ -102,15 +102,17 @@ void resetFlowCounters() {
 float readRawPressureBar()
 {
     uint32_t adcSum = 0;
+    uint32_t millivoltSum = 0;
 
     for (int i = 0; i < 16; i++)
     {
         adcSum += analogRead(PRESSURE_ADC_PIN);
+        millivoltSum += analogReadMilliVolts(PRESSURE_ADC_PIN);
         delayMicroseconds(200);
     }
 
     float avgADC = adcSum / 16.0f;
-    float pinVoltage = (avgADC / 4095.0f) * 3.3f;
+    float pinVoltage = (millivoltSum / 16.0f) / 1000.0f;
     lastPressureAdcReading = avgADC;
     lastPressureInputVoltage = pinVoltage;
 
