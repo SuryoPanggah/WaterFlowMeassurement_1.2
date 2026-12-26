@@ -19,6 +19,7 @@ static bool lastDownState = HIGH;
 static bool lastSelectState = HIGH;
 static bool lastBackState = HIGH;
 static unsigned long lastDebounceTime = 0;
+static unsigned long lastSensorReportTime = 0;
 
 void setup() {
     Serial.begin(115200);
@@ -83,6 +84,19 @@ void setup() {
 void loop() {
     updateSensors();
     updateNetwork();
+
+    unsigned long now = millis();
+    if (now - lastSensorReportTime >= 1000) {
+        lastSensorReportTime = now;
+        Serial.print("[SENSORS] Pressure: ");
+        Serial.print(readLivePressureBar(), 2);
+        Serial.print(" bar | Flow: ");
+        Serial.print(getLiveFlowRateLPM(), 2);
+        Serial.print(" L/min | Volume: ");
+        Serial.print(getTotalVolumeLiters(), 3);
+        Serial.print(" L | Pulses: ");
+        Serial.println(getFlowPulses());
+    }
 
     bool currUp     = digitalRead(BTN_UP_PIN);
     bool currDown   = digitalRead(BTN_DOWN_PIN);
